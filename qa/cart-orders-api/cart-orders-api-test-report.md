@@ -77,9 +77,4 @@ No bugs were found in this round.
 - Record admin changes to order items in the order history. Only status changes are recorded now, so there is no record of who changed a quantity or removed an item (TC-035, TC-037).
 - Add the cart and order endpoints to `API_DOCS.md`. They are not documented there yet.
 
-## Not tested
-
-- The new frontend
-- Two customers ordering the last item at the same time
-- Ordering a product that becomes inactive while it is in the cart
 
