@@ -11,7 +11,7 @@ mod state;
 use axum::{
     extract::DefaultBodyLimit,
     http::{header, Method},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use serde_json::json;
@@ -82,6 +82,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/products/{id}", get(routes::product::get_product))
         // Public product image route (used directly in <img src="...">)
         .route("/uploads/{id}", get(routes::upload::serve_image))
+        // Shopping Cart routes (authenticated users)
+        .route(
+            "/cart",
+            get(routes::cart::get_cart).delete(routes::cart::clear_cart),
+        )
+        .route("/cart/items", post(routes::cart::add_item))
+        .route(
+            "/cart/items/{product_id}",
+            patch(routes::cart::update_item).delete(routes::cart::remove_item),
+        )
+        // Order routes (authenticated users)
+        .route(
+            "/orders",
+            get(routes::order::list_my_orders).post(routes::order::create_order),
+        )
+        .route("/orders/{id}", get(routes::order::get_my_order))
+        .route("/orders/{id}/cancel", post(routes::order::cancel_my_order))
         // Admin image upload routes (stored in MySQL, admin only)
         .route(
             "/admin/uploads",
@@ -105,6 +122,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .patch(routes::admin::update_product)
                 .delete(routes::admin::delete_product)
                 .layer(DefaultBodyLimit::max(services::upload::MAX_UPLOAD_BODY_BYTES)),
+        )
+        // Admin order management routes
+        .route("/admin/orders", get(routes::order::admin_list_orders))
+        .route("/admin/orders/{id}", get(routes::order::admin_get_order))
+        .route(
+            "/admin/orders/{id}/status",
+            patch(routes::order::admin_update_status),
+        )
+        .route(
+            "/admin/orders/{id}/items/{item_id}",
+            patch(routes::order::admin_update_item).delete(routes::order::admin_delete_item),
         )
         .layer(cors)
         .with_state(state);
