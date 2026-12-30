@@ -49,3 +49,19 @@ Test promo codes were added in the local database, because the Admin Panel has n
 | TC-021 | Applied an expired code, and a code with a minimum order | Clear message for each | Pass | [1](screenshots/TC-021-expired.png), [2](screenshots/TC-021-minimum.png) |
 | TC-022 | Lowered the quantity below the promo minimum | Discount is removed with a message | Fail (BUG-018, BUG-046) | [1](screenshots/TC-022-promo-6-items.png), [2](screenshots/TC-022-promo-5-items.png) |
 | TC-023 | Lowered the quantity without a promo code | Total updates | Fail (BUG-046) | [1](screenshots/TC-023-quantity-total-1.png), [2](screenshots/TC-023-quantity-total-2.png) |
+
+## Part 4: Tax
+
+**Result:** 6 passed, 2 failed
+
+| Test code | What was done | Expected | Result | Evidence |
+|---|---|---|---|---|
+| TC-024 | Opened Tax Settings | Page opens with 13% VAT as default | Pass (BUG-026 fixed) | [View](screenshots/TC-024-tax-settings.png) |
+| TC-025 | Compared the price in the product window and the cart | Tax is mentioned before the cart | Fail (BUG-047) | [1](screenshots/TC-014-product-window.png), [2](screenshots/TC-014-cart-fee.png) |
+| TC-026 | Turned the tax off | No tax in the cart | Pass | [View](screenshots/TC-026-tax-off.png) |
+| TC-027 | Set prices to already include tax | Tax is shown, total does not go up | Pass | [View](screenshots/TC-027-tax-included.png) |
+| TC-028 | Added a new rate and a rate with the same name | New rate is added, same name is refused | Pass | [1](screenshots/TC-028-new-rate.png), [2](screenshots/TC-028-duplicate-rate.png) |
+| TC-029 | Gave one product its own 20% tax | Cart uses 20% | Pass | [1](screenshots/TC-029-edit-product.png), [2](screenshots/TC-029-product-tax.png) |
+| TC-030 | Removed the special tax from the product | Product uses the store tax again | Fail (BUG-049) | [1](screenshots/TC-030-edit-again.png), [2](screenshots/TC-030-cart.png) |
+| TC-031 | Applied tax to all products and deleted a rate | All products use 13% VAT | Pass | [1](screenshots/TC-031-apply-all.png), [2](screenshots/TC-031-rate-deleted.png), [3](screenshots/TC-031-cart.png) |
+

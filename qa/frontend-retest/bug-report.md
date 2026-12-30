@@ -12,6 +12,7 @@
 | BUG-016 | Receipt shows a user ID instead of the customer | Medium | Still open | [View](screenshots/TC-010-normal-order.png) |
 | BUG-017 | Receipt total leaves out the delivery fee when the address is not saved | High | Still open | [1](screenshots/TC-008-no-phone-address.png), [2](screenshots/TC-013-buy-after-delete.png) |
 | BUG-020 | Address and phone still show after sign out | High | Still open | [View](screenshots/TC-012-address-after-signout.png) |
+| BUG-026 | Total Users is missing on the dashboard | Medium | Fixed | [View](screenshots/TC-024-tax-settings.png) |
 | BUG-018 | Promo code is not removed when it stops being valid | Low | Still open | [View](screenshots/TC-022-promo-5-items.png) |
 | BUG-032 | New promo codes don't work for customers | High | Fixed | [View](screenshots/TC-019-promo-order.png) |
 
@@ -29,6 +30,9 @@
 | BUG-044 | Pokhara address can't be saved and the message is not clear | Medium | Open |
 | BUG-045 | Invoice phone number can't be removed | Low | Open |
 | BUG-046 | Total does not update when the quantity changes | High | Open |
+| BUG-047 | Tax is not mentioned before the cart | Medium | Open |
+| BUG-048 | Admin Panel has no page for promo codes | Medium | Open |
+| BUG-049 | Special tax can't be removed from a product | Medium | Open |
 
 
 ### BUG-037: Total includes the delivery fee before an area is chosen
@@ -100,3 +104,24 @@
 - **Expected:** Total for 4 items, Rs. 4,163.48
 - **Actual:** Total stays at Rs. 5,179.35, the price for 5 items
 - **Evidence:** [1](screenshots/TC-023-quantity-total-1.png), [2](screenshots/TC-023-quantity-total-2.png)
+
+### BUG-047: Tax is not mentioned before the cart
+
+- **Steps:** Open a product window, then add the product to the cart
+- **Expected:** The product window says that 13% tax is added
+- **Actual:** It only shows Rs. 899. The cart charges Rs. 1,015.87
+- **Evidence:** [1](screenshots/TC-014-product-window.png), [2](screenshots/TC-014-cart-fee.png)
+
+### BUG-048: Admin Panel has no page for promo codes
+
+- **Steps:** Sign in as admin, open the Admin Panel, look at the menu
+- **Expected:** A page to add and manage promo codes
+- **Actual:** There is no page. Codes can only be added in the database
+- **Evidence:** [View](screenshots/TC-024-tax-settings.png)
+
+### BUG-049: Special tax can't be removed from a product
+
+- **Steps:** Set 20% tax on a product, save, then clear the tax rate and save again
+- **Expected:** The product uses the store tax (13%) again
+- **Actual:** The 20% tax comes back
+- **Evidence:** [1](screenshots/TC-030-edit-again.png), [2](screenshots/TC-030-cart.png)
