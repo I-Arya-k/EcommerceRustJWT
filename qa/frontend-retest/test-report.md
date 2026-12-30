@@ -79,3 +79,22 @@ Test promo codes were added in the local database, because the Admin Panel has n
 | TC-037 | Clicked Buy all again | Product is added, total is correct | Pass | [View](screenshots/TC-037-buy-again.png) |
 | TC-038 | Downloaded a receipt | Same information as the website | Pass | [View](screenshots/TC-038-downloaded-receipt.png) |
 | TC-039 | Filtered orders by Shipped | List changes, Pending Orders stays the same | Fail (BUG-053) | [1](screenshots/TC-039-all.png), [2](screenshots/TC-039-shipped.png) |
+
+
+## Part 6: Admin products and media
+
+**Result:** 6 passed, 5 failed
+
+| Test code | What was done | Expected | Result | Evidence |
+|---|---|---|---|---|
+| TC-040 | Added a product with brand, highlights and specs | Product is added | Pass | [View](screenshots/TC-040-new-product.png) |
+| TC-041 | Opened the new product as a customer | All details show | Pass | [1](screenshots/TC-041-details-top.png), [2](screenshots/TC-041-details-bottom.png) |
+| TC-042 | Clicked a brand in Shop by Brands | Only that brand's products show | Fail (BUG-054, BUG-055) | [1](screenshots/TC-042-brand-section.png), [2](screenshots/TC-042-shop-by-brand.png) |
+| TC-043 | Removed the SKU and warranty | Both stay empty | Fail (BUG-027) | [1](screenshots/TC-043-sku.png), [2](screenshots/TC-043-warranty.png) |
+| TC-044 | Chose Kitchen in the category filter | All categories stay in the list | Fail (BUG-028) | [1](screenshots/TC-044-before.png), [2](screenshots/TC-044-category-filter.png) |
+| TC-045 | Saved the price 1234567890.12 | Price is saved | Pass (BUG-029 fixed) | [View](screenshots/TC-045-big-price.png) |
+| TC-046 | Uploaded a 7 MB image | A message shows the 5 MB limit | Fail (BUG-031) | [View](screenshots/TC-046-big-image.png) |
+| TC-047 | Deleted an image that a product uses | A warning shows first | Fail (BUG-030) | [1](screenshots/TC-047-delete-image.png), [2](screenshots/TC-047-customer-view.png) |
+| TC-048 | Exported a product to CSV | File has the right details | Pass | [View](screenshots/TC-048-export-csv.png) |
+| TC-049 | Deleted a product | It asks first, then the product is gone | Pass | [1](screenshots/TC-049-delete-question.png), [2](screenshots/TC-049-admin-list.png), [3](screenshots/TC-049-customer-search.png) |
+| TC-050 | Imported the product from CSV | Product is back with its details | Pass | [1](screenshots/TC-050-import.png), [2](screenshots/TC-050-details-1.png), [3](screenshots/TC-050-details-2.png) |

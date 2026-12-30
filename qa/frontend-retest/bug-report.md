@@ -20,6 +20,11 @@
 | BUG-026 | Total Users is missing on the dashboard | Medium | Fixed | [View](screenshots/TC-024-tax-settings.png) |
 | BUG-018 | Promo code is not removed when it stops being valid | Low | Still open | [View](screenshots/TC-022-promo-5-items.png) |
 | BUG-032 | New promo codes don't work for customers | High | Fixed | [View](screenshots/TC-019-promo-order.png) |
+| BUG-027 | Removed SKU comes back after saving | Low | Still open | [View](screenshots/TC-043-sku.png) |
+| BUG-028 | Other categories disappear from the filter after choosing one | Low | Still open | [1](screenshots/TC-044-before.png), [2](screenshots/TC-044-category-filter.png) |
+| BUG-029 | Wrong message for a high price with 2 decimals | Low | Fixed | [View](screenshots/TC-045-big-price.png) |
+| BUG-030 | No warning when deleting an image that a product uses | Medium | Still open | [1](screenshots/TC-047-delete-image.png), [2](screenshots/TC-047-customer-view.png) |
+| BUG-031 | Message for a big image says 6 MB, but the limit is 5 MB | Low | Partly fixed | [View](screenshots/TC-046-big-image.png) |
 
 ## New bugs
 
@@ -42,6 +47,8 @@
 | BUG-051 | Admin can't see the customer's name and phone number in an order | High | Open |
 | BUG-052 | Orders from before the update show the product price as shipping | Medium | Open |
 | BUG-053 | Pending Orders number changes when orders are filtered | Medium | Open |
+| BUG-054 | Shop by Brands shows all products | Medium | Open |
+| BUG-055 | Newest product is missing from Recently Added | Low | Open |
 
 
 ### BUG-037: Total includes the delivery fee before an area is chosen
@@ -162,3 +169,19 @@
 - **Expected:** Pending Orders stays at 2
 - **Actual:** Pending Orders changes to 0
 - **Evidence:** [1](screenshots/TC-039-all.png), [2](screenshots/TC-039-shipped.png)
+
+
+
+### BUG-054: Shop by Brands shows all products
+
+- **Steps:** On the homepage, click QA Brand (1 item) in Shop by Brands
+- **Expected:** Only the 1 product from QA Brand shows
+- **Actual:** All 22 products show and the filter says "All brands"
+- **Evidence:** [1](screenshots/TC-042-brand-section.png), [2](screenshots/TC-042-shop-by-brand.png)
+
+### BUG-055: Newest product is missing from Recently Added
+
+- **Steps:** As admin, add a product. As a customer, open the homepage and scroll to Recently Added
+- **Expected:** The new product shows there
+- **Actual:** Only older products show
+- **Evidence:** [View](screenshots/TC-042-brand-section.png)
