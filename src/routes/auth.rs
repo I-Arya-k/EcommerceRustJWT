@@ -4,9 +4,13 @@ use serde_json::{json, Value};
 use crate::{
     error::{AppError, AppJson},
     middleware::auth::AuthUser,
-    schemas::auth::{LoginRequest, LogoutRequest, RefreshTokenRequest, RegisterRequest},
+    schemas::auth::{
+        ForgotPasswordRequest, LoginRequest, LogoutRequest, RefreshTokenRequest, RegisterRequest,
+        ResetPasswordRequest,
+    },
     services::auth::{
         get_user_profile, login_user, logout_user, refresh_access_token, register_user,
+        request_password_reset, reset_password as reset_user_password,
     },
     state::AppState,
 };
@@ -85,5 +89,42 @@ pub async fn logout(
     Ok(Json(json!({
         "success": true,
         "message": "Logged out successfully",
+    })))
+}
+
+pub async fn forgot_password(
+    State(state): State<AppState>,
+    AppJson(request): AppJson<ForgotPasswordRequest>,
+) -> Result<Json<Value>, AppError> {
+    let rate_limit_key = request.email.trim().to_lowercase();
+    if !state.reset_rate_limiter.check(&rate_limit_key) {
+        return Err(AppError::TooManyRequests(
+            "Too many password reset requests. Please try again later.".to_string(),
+        ));
+    }
+
+    request_password_reset(
+        &state.pool,
+        &state.config,
+        state.email_sender.as_ref(),
+        request,
+    )
+    .await?;
+
+    Ok(Json(json!({
+        "success": true,
+        "message": "If an account with that email exists, a password reset link has been sent.",
+    })))
+}
+
+pub async fn reset_password(
+    State(state): State<AppState>,
+    AppJson(request): AppJson<ResetPasswordRequest>,
+) -> Result<Json<Value>, AppError> {
+    reset_user_password(&state.pool, request).await?;
+
+    Ok(Json(json!({
+        "success": true,
+        "message": "Password has been reset successfully. Please log in with your new password.",
     })))
 }

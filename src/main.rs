@@ -73,6 +73,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/auth/refresh", post(routes::auth::refresh))
         .route("/auth/logout", post(routes::auth::logout))
         .route("/auth/profile", get(routes::auth::profile))
+        .route("/auth/forgot-password", post(routes::auth::forgot_password))
+        .route("/auth/reset-password", post(routes::auth::reset_password))
         // Public product routes (for storefront)
         .route("/products", get(routes::product::list_products))
         .route(

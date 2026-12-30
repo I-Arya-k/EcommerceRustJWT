@@ -35,3 +35,15 @@ pub struct RefreshTokenRequest {
 pub struct LogoutRequest {
     pub refresh_token: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct ForgotPasswordRequest {
+    pub email: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResetPasswordRequest {
+    pub token: String,
+    #[serde(alias = "newPassword")]
+    pub new_password: String,
+}

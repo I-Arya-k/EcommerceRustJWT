@@ -8,6 +8,10 @@ pub struct AppConfig {
     pub jwt_secret: String,
     pub jwt_expires_in: u64,
     pub refresh_token_expires_in: i64,
+    pub password_reset_token_expires_in: i64,
+    pub frontend_url: String,
+    pub password_reset_rate_limit_max: usize,
+    pub password_reset_rate_limit_window_secs: u64,
     pub allowed_origins: Vec<HeaderValue>,
     pub port: u16,
 }
@@ -42,6 +46,39 @@ impl AppConfig {
             return Err("REFRESH_TOKEN_EXPIRES_IN must be greater than 0".to_string());
         }
 
+        let password_reset_token_expires_in = env::var("PASSWORD_RESET_TOKEN_EXPIRES_IN")
+            .unwrap_or_else(|_| "1800".to_string())
+            .parse::<i64>()
+            .map_err(|e| format!("Invalid PASSWORD_RESET_TOKEN_EXPIRES_IN: {e}"))?;
+
+        if password_reset_token_expires_in <= 0 {
+            return Err("PASSWORD_RESET_TOKEN_EXPIRES_IN must be greater than 0".to_string());
+        }
+
+        let frontend_url = env::var("FRONTEND_URL")
+            .unwrap_or_else(|_| "http://localhost:5173".to_string())
+            .trim_end_matches('/')
+            .to_string();
+
+        let password_reset_rate_limit_max = env::var("PASSWORD_RESET_RATE_LIMIT_MAX")
+            .unwrap_or_else(|_| "5".to_string())
+            .parse::<usize>()
+            .map_err(|e| format!("Invalid PASSWORD_RESET_RATE_LIMIT_MAX: {e}"))?;
+
+        if password_reset_rate_limit_max == 0 {
+            return Err("PASSWORD_RESET_RATE_LIMIT_MAX must be greater than 0".to_string());
+        }
+
+        let password_reset_rate_limit_window_secs =
+            env::var("PASSWORD_RESET_RATE_LIMIT_WINDOW_SECS")
+                .unwrap_or_else(|_| "900".to_string())
+                .parse::<u64>()
+                .map_err(|e| format!("Invalid PASSWORD_RESET_RATE_LIMIT_WINDOW_SECS: {e}"))?;
+
+        if password_reset_rate_limit_window_secs == 0 {
+            return Err("PASSWORD_RESET_RATE_LIMIT_WINDOW_SECS must be greater than 0".to_string());
+        }
+
         let origins_raw = env::var("ALLOWED_ORIGINS")
             .unwrap_or_else(|_| "http://localhost:5173,http://127.0.0.1:5173".to_string());
 
@@ -70,6 +107,10 @@ impl AppConfig {
             jwt_secret,
             jwt_expires_in,
             refresh_token_expires_in,
+            password_reset_token_expires_in,
+            frontend_url,
+            password_reset_rate_limit_max,
+            password_reset_rate_limit_window_secs,
             allowed_origins,
             port,
         })

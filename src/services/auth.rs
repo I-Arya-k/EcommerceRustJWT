@@ -16,8 +16,10 @@ use crate::{
     middleware::auth::Claims,
     models::user::{User, UserProfile, UserSummary},
     schemas::auth::{
-        AuthResponse, LoginRequest, LogoutRequest, RefreshTokenRequest, RegisterRequest,
+        AuthResponse, ForgotPasswordRequest, LoginRequest, LogoutRequest, RefreshTokenRequest,
+        RegisterRequest, ResetPasswordRequest,
     },
+    services::email::{build_password_reset_email, EmailSender},
 };
 
 fn normalize_email(email: &str) -> String {
@@ -393,6 +395,206 @@ pub async fn logout_user(pool: &MySqlPool, request: LogoutRequest) -> Result<(),
     Ok(())
 }
 
+// ==============================
+// FORGOT PASSWORD / RESET PASSWORD
+// ==============================
+
+fn validate_password_policy(password: &str) -> Result<(), AppError> {
+    if password.len() < 8 {
+        return Err(AppError::BadRequest(
+            "Password must be at least 8 characters long".to_string(),
+        ));
+    }
+    if password.len() > 128 {
+        return Err(AppError::BadRequest(
+            "Password must be at most 128 characters long".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn generate_reset_token() -> String {
+    use argon2::password_hash::rand_core::RngCore;
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+fn password_reset_expiration(config: &AppConfig) -> chrono::NaiveDateTime {
+    (Utc::now() + Duration::seconds(config.password_reset_token_expires_in)).naive_utc()
+}
+
+pub async fn request_password_reset(
+    pool: &MySqlPool,
+    config: &AppConfig,
+    email_sender: &dyn EmailSender,
+    request: ForgotPasswordRequest,
+) -> Result<(), AppError> {
+    let email = normalize_email(&request.email);
+    validate_email(&email)?;
+
+    let user: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::internal_db)?;
+
+    // Always return Ok(()) for unknown emails to prevent user enumeration
+    let Some((user_id,)) = user else {
+        return Ok(());
+    };
+
+    // Clean up expired or previously unused reset tokens for this user
+    sqlx::query(
+        "DELETE FROM password_reset_tokens
+         WHERE user_id = ?
+         AND (used_at IS NOT NULL OR expires_at <= UTC_TIMESTAMP())",
+    )
+    .bind(&user_id)
+    .execute(pool)
+    .await
+    .map_err(AppError::internal_db)?;
+
+    // Invalidate any remaining active unused tokens for this user
+    sqlx::query(
+        "UPDATE password_reset_tokens
+         SET used_at = UTC_TIMESTAMP()
+         WHERE user_id = ?
+         AND used_at IS NULL",
+    )
+    .bind(&user_id)
+    .execute(pool)
+    .await
+    .map_err(AppError::internal_db)?;
+
+    let raw_token = generate_reset_token();
+    let token_hash = hash_refresh_token(&raw_token);
+    let expires_at = password_reset_expiration(config);
+
+    sqlx::query(
+        "INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
+         VALUES (?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&user_id)
+    .bind(&token_hash)
+    .bind(expires_at)
+    .execute(pool)
+    .await
+    .map_err(AppError::internal_db)?;
+
+    let reset_link = format!("{}/reset-password?token={raw_token}", config.frontend_url);
+    let expires_in_minutes = (config.password_reset_token_expires_in / 60).max(1);
+    let message = build_password_reset_email(&email, &reset_link, expires_in_minutes);
+
+    email_sender
+        .send_password_reset(message)
+        .await
+        .map_err(|e| AppError::internal("Failed to send password reset email", e))?;
+
+    Ok(())
+}
+
+pub async fn reset_password(
+    pool: &MySqlPool,
+    request: ResetPasswordRequest,
+) -> Result<(), AppError> {
+    let raw_token = request.token.trim();
+    if raw_token.is_empty() {
+        return Err(AppError::BadRequest(
+            "Password reset token is required".to_string(),
+        ));
+    }
+
+    validate_password_policy(&request.new_password)?;
+
+    let token_hash = hash_refresh_token(raw_token);
+
+    let mut tx = pool.begin().await.map_err(AppError::internal_db)?;
+
+    let record: Option<(String, String, chrono::NaiveDateTime, Option<chrono::NaiveDateTime>)> =
+        sqlx::query_as(
+            "SELECT id, user_id, expires_at, used_at
+             FROM password_reset_tokens
+             WHERE token_hash = ?
+             FOR UPDATE",
+        )
+        .bind(&token_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::internal_db)?;
+
+    let (token_id, user_id, expires_at, used_at) = record.ok_or_else(|| {
+        AppError::BadRequest("Invalid or expired password reset token".to_string())
+    })?;
+
+    if used_at.is_some() {
+        return Err(AppError::BadRequest(
+            "Password reset token has already been used".to_string(),
+        ));
+    }
+
+    if expires_at <= Utc::now().naive_utc() {
+        return Err(AppError::BadRequest(
+            "Password reset token has expired".to_string(),
+        ));
+    }
+
+    let password = request.new_password;
+    let password_hash = tokio::task::spawn_blocking(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map(|h| h.to_string())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| AppError::internal("Password hashing task failed", e))?
+    .map_err(|e| AppError::internal("Password hashing failed", e))?;
+
+    // Update user's password atomically
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&password_hash)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(AppError::internal_db)?;
+
+    // Mark reset token as used immediately (single-use guarantee)
+    let mark_used = sqlx::query(
+        "UPDATE password_reset_tokens
+         SET used_at = UTC_TIMESTAMP()
+         WHERE id = ?
+         AND used_at IS NULL",
+    )
+    .bind(&token_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal_db)?;
+
+    if mark_used.rows_affected() != 1 {
+        return Err(AppError::BadRequest(
+            "Password reset token has already been used".to_string(),
+        ));
+    }
+
+    // Revoke all active refresh tokens for this user so existing sessions are invalidated
+    sqlx::query(
+        "UPDATE refresh_tokens
+         SET revoked_at = UTC_TIMESTAMP()
+         WHERE user_id = ?
+         AND revoked_at IS NULL",
+    )
+    .bind(&user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal_db)?;
+
+    tx.commit().await.map_err(AppError::internal_db)?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,5 +621,36 @@ mod tests {
         let hash = hash_refresh_token(&t1);
         assert_eq!(hash.len(), 64);
         assert_ne!(hash, t1);
+    }
+
+    #[test]
+    fn reset_token_is_cryptographically_random_and_hashes_to_64_hex() {
+        let t1 = generate_reset_token();
+        let t2 = generate_reset_token();
+        assert_ne!(t1, t2);
+        assert_eq!(t1.len(), 64);
+        let hash = hash_refresh_token(&t1);
+        assert_eq!(hash.len(), 64);
+        assert_ne!(hash, t1);
+    }
+
+    #[test]
+    fn password_policy_enforces_length_bounds() {
+        assert!(validate_password_policy("short").is_err());
+        assert!(validate_password_policy("validpass1").is_ok());
+        assert!(validate_password_policy(&"a".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn password_reset_email_contains_required_details() {
+        let email = build_password_reset_email(
+            "user@example.com",
+            "http://localhost:5173/reset-password?token=abc123",
+            30,
+        );
+        assert_eq!(email.to, "user@example.com");
+        assert!(email.body.contains("http://localhost:5173/reset-password?token=abc123"));
+        assert!(email.body.contains("30 minutes"));
+        assert!(email.body.contains("ignore this email"));
     }
 }
