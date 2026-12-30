@@ -53,8 +53,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ])
         .allow_credentials(true);
 
+    let email_sender = std::sync::Arc::new(
+        services::email::SmtpEmailSender::from_config(&app_config)
+            .map_err(|e| format!("SMTP configuration error: {e}"))?,
+    );
+
     let port = app_config.port;
-    let state = AppState::new(pool, app_config);
+    let state = AppState::new(pool, app_config, email_sender);
 
     // Build API router
     let app = Router::new()

@@ -5,10 +5,7 @@ use sqlx::MySqlPool;
 
 use crate::{
     config::AppConfig,
-    services::{
-        email::{EmailSender, LogEmailSender},
-        rate_limit::RateLimiter,
-    },
+    services::{email::EmailSender, rate_limit::RateLimiter},
 };
 
 #[derive(Clone)]
@@ -20,7 +17,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(pool: MySqlPool, config: AppConfig) -> Self {
+    pub fn new(pool: MySqlPool, config: AppConfig, email_sender: Arc<dyn EmailSender>) -> Self {
         let reset_rate_limiter = Arc::new(RateLimiter::new(
             config.password_reset_rate_limit_max,
             config.password_reset_rate_limit_window_secs,
@@ -28,7 +25,7 @@ impl AppState {
         Self {
             pool,
             config: Arc::new(config),
-            email_sender: Arc::new(LogEmailSender),
+            email_sender,
             reset_rate_limiter,
         }
     }

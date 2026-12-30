@@ -27,4 +27,5 @@ hex = "0.4.3"
 
 tower-http = { version = "0.6", features = ["cors"] }
 rust_decimal = { version = "1.43.0", features = ["serde"] }
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
 

@@ -12,6 +12,13 @@ pub struct AppConfig {
     pub frontend_url: String,
     pub password_reset_rate_limit_max: usize,
     pub password_reset_rate_limit_window_secs: u64,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_security: String,
+    pub smtp_username: String,
+    pub smtp_password: String,
+    pub smtp_from_email: String,
+    pub smtp_from_name: String,
     pub allowed_origins: Vec<HeaderValue>,
     pub port: u16,
 }
@@ -79,6 +86,39 @@ impl AppConfig {
             return Err("PASSWORD_RESET_RATE_LIMIT_WINDOW_SECS must be greater than 0".to_string());
         }
 
+        let smtp_host = env::var("SMTP_HOST")
+            .unwrap_or_else(|_| "smtp.gmail.com".to_string())
+            .trim()
+            .to_string();
+
+        let smtp_port = env::var("SMTP_PORT")
+            .unwrap_or_else(|_| "465".to_string())
+            .parse::<u16>()
+            .map_err(|e| format!("Invalid SMTP_PORT: {e}"))?;
+
+        let smtp_security = env::var("SMTP_SECURITY")
+            .unwrap_or_else(|_| "SSL".to_string())
+            .trim()
+            .to_uppercase();
+
+        let smtp_username = env::var("SMTP_USERNAME")
+            .map_err(|_| "SMTP_USERNAME must be set in environment".to_string())?
+            .trim()
+            .to_string();
+
+        let smtp_password = env::var("SMTP_PASSWORD")
+            .map_err(|_| "SMTP_PASSWORD must be set in environment".to_string())?;
+
+        let smtp_from_email = env::var("SMTP_FROM_EMAIL")
+            .unwrap_or_else(|_| smtp_username.clone())
+            .trim()
+            .to_string();
+
+        let smtp_from_name = env::var("SMTP_FROM_NAME")
+            .unwrap_or_else(|_| "SMPT".to_string())
+            .trim()
+            .to_string();
+
         let origins_raw = env::var("ALLOWED_ORIGINS")
             .unwrap_or_else(|_| "http://localhost:5173,http://127.0.0.1:5173".to_string());
 
@@ -111,6 +151,13 @@ impl AppConfig {
             frontend_url,
             password_reset_rate_limit_max,
             password_reset_rate_limit_window_secs,
+            smtp_host,
+            smtp_port,
+            smtp_security,
+            smtp_username,
+            smtp_password,
+            smtp_from_email,
+            smtp_from_name,
             allowed_origins,
             port,
         })
