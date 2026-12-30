@@ -5,8 +5,13 @@
 | Bug ID | Bug | Severity | Status | Evidence |
 |---|---|---|---|---|
 | BUG-004 | Page jumps to the wrong place when a department is clicked | High | Still open | [1](screenshots/BUG-004-department.png), [2](screenshots/BUG-004-all-products.png) |
+| BUG-008 | Wrong EMI for products under Rs. 1,200 | Low | Still open | [View](screenshots/TC-014-product-window.png) |
 | BUG-012 | Password with only spaces is accepted | Medium | Still open | [View](screenshots/TC-006-spaces-password-2.png) |
 | BUG-013 | Cart category changes to "General" after refresh | Low | Fixed | [View](screenshots/TC-004-refresh.png) |
+| BUG-015 | Order is placed without a phone number or address | High | Still open | [View](screenshots/TC-008-no-phone-address.png) |
+| BUG-016 | Receipt shows a user ID instead of the customer | Medium | Still open | [View](screenshots/TC-010-normal-order.png) |
+| BUG-017 | Receipt total leaves out the delivery fee when the address is not saved | High | Still open | [1](screenshots/TC-008-no-phone-address.png), [2](screenshots/TC-013-buy-after-delete.png) |
+| BUG-020 | Address and phone still show after sign out | High | Still open | [View](screenshots/TC-012-address-after-signout.png) |
 
 ## New bugs
 
@@ -14,6 +19,13 @@
 |---|---|---|---|
 | BUG-037 | Total includes the delivery fee before an area is chosen | Medium | Open |
 | BUG-038 | No "Forgot password?" link in the sign-in box | High | Open |
+| BUG-039 | Distance to Baneshwor shows 0 km | Low | Open |
+| BUG-040 | Different delivery fees are shown for the same address | High | Open |
+| BUG-041 | Order goes to the old address when the area is changed but not saved | High | Open |
+| BUG-042 | Guest cart total leaves out the tax | Medium | Open |
+| BUG-043 | Deleted address can still be used for an order | Medium | Open |
+| BUG-044 | Pokhara address can't be saved and the message is not clear | Medium | Open |
+| BUG-045 | Invoice phone number can't be removed | Low | Open |
 
 ### BUG-037: Total includes the delivery fee before an area is chosen
 
@@ -28,3 +40,52 @@
 - **Expected:** A link to reset a forgotten password
 - **Actual:** There is no link
 - **Evidence:** [View](screenshots/TC-005-wrong-password.png)
+
+### BUG-039: Distance to Baneshwor shows 0 km
+
+- **Steps:** Save an address in Baneshwor
+- **Expected:** The real distance
+- **Actual:** 0 km
+- **Evidence:** [View](screenshots/TC-009-saved-address.png)
+
+### BUG-040: Different delivery fees are shown for the same address
+
+- **Steps:** Choose Pokhara in a product window, add the product, open the cart
+- **Expected:** The same delivery fee everywhere
+- **Actual:** Product window and form show Rs. 5,420, but the total uses Rs. 100. For Baneshwor it shows Rs. 60 and Rs. 100
+- **Evidence:** [1](screenshots/TC-014-product-window.png), [2](screenshots/TC-014-cart-fee.png), [3](screenshots/TC-009-saved-address.png)
+
+### BUG-041: Order goes to the old address when the area is changed but not saved
+
+- **Steps:** Edit a saved address, change the area to Kalanki, click Proceed to Pay without saving
+- **Expected:** Asks to save first, or uses Kalanki
+- **Actual:** Receipt says Kalanki, but the order says Baneshwor
+- **Evidence:** [1](screenshots/TC-011-receipt.png), [2](screenshots/TC-011-order-address.png)
+
+### BUG-042: Guest cart total leaves out the tax
+
+- **Steps:** Sign out, add a product for Rs. 19,999, open the cart
+- **Expected:** Total includes the 13% tax
+- **Actual:** Total is Rs. 20,059 without tax, but it says "All taxes included"
+- **Evidence:** [View](screenshots/TC-012-address-after-signout.png)
+
+### BUG-043: Deleted address can still be used for an order
+
+- **Steps:** Delete the saved address, then click Proceed to Pay
+- **Expected:** Asks for a new address
+- **Actual:** The order is placed with the deleted address
+- **Evidence:** [1](screenshots/TC-013-address-deleted.png), [2](screenshots/TC-013-buy-after-delete.png)
+
+### BUG-044: Pokhara address can't be saved and the message is not clear
+
+- **Steps:** Choose Pokhara in a product window, open the cart, fill in the form, click SAVE
+- **Expected:** Address is saved, or a clear message says delivery is not available
+- **Actual:** "Failed to deserialize the JSON body..."
+- **Evidence:** [View](screenshots/TC-015-pokhara-address.png)
+
+### BUG-045: Invoice phone number can't be removed
+
+- **Steps:** Edit the invoice contact, delete the phone number, save
+- **Expected:** The phone number is removed
+- **Actual:** The old phone number comes back
+- **Evidence:** [1](screenshots/TC-016-phone-removed-1.png), [2](screenshots/TC-016-phone-removed-2.png)

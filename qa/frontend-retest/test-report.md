@@ -16,3 +16,20 @@
 | TC-004 | Refreshed the page | Still signed in, category stays the same | Pass (BUG-013 fixed) | [View](screenshots/TC-004-refresh.png) |
 | TC-005 | Signed in with a wrong password | Error message | Pass | [View](screenshots/TC-005-wrong-password.png) |
 | TC-006 | Signed up with a password of 8 spaces | Error message, no account | Fail (BUG-012) | [1](screenshots/TC-006-spaces-password-1.png), [2](screenshots/TC-006-spaces-password-2.png) |
+
+## Part 2: Checkout
+
+**Result:** 2 passed, 8 failed
+
+| Test code | What was done | Expected | Result | Evidence |
+|---|---|---|---|---|
+| TC-007 | Clicked Proceed to Pay with no address | Message, no order | Pass | [View](screenshots/TC-007-no-address.png) |
+| TC-008 | Chose only city and area, then bought | Asks for phone and address | Fail (BUG-015, BUG-016, BUG-017, BUG-039) | [View](screenshots/TC-008-no-phone-address.png) |
+| TC-009 | Saved a full address and refreshed | Address stays, one delivery fee | Fail (BUG-040) | [View](screenshots/TC-009-saved-address.png) |
+| TC-010 | Bought with a saved address | Correct address and total | Pass | [View](screenshots/TC-010-normal-order.png) |
+| TC-011 | Changed the area without saving, then bought | Asks to save, or uses the new area | Fail (BUG-041) | [1](screenshots/TC-011-receipt.png), [2](screenshots/TC-011-order-address.png) |
+| TC-012 | Signed out and opened the cart as a guest | Address is gone, total includes tax | Fail (BUG-020, BUG-042) | [View](screenshots/TC-012-address-after-signout.png) |
+| TC-013 | Deleted the saved address, then bought | Asks for a new address | Fail (BUG-017, BUG-043) | [1](screenshots/TC-013-address-deleted.png), [2](screenshots/TC-013-buy-after-delete.png) |
+| TC-014 | Compared the Pokhara delivery fee in the product window and cart | Same fee | Fail (BUG-040) | [1](screenshots/TC-014-product-window.png), [2](screenshots/TC-014-cart-fee.png) |
+| TC-015 | Saved a Pokhara address | Saved, or a clear message | Fail (BUG-044) | [View](screenshots/TC-015-pokhara-address.png) |
+| TC-016 | Changed the invoice contact, then removed the phone | Changes are saved, phone is removed | Fail (BUG-045) | [1](screenshots/TC-016-contact-saved.png), [2](screenshots/TC-016-phone-removed-1.png), [3](screenshots/TC-016-phone-removed-2.png) |
