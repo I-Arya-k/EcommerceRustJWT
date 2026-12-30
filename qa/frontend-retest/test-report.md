@@ -33,3 +33,19 @@
 | TC-014 | Compared the Pokhara delivery fee in the product window and cart | Same fee | Fail (BUG-040) | [1](screenshots/TC-014-product-window.png), [2](screenshots/TC-014-cart-fee.png) |
 | TC-015 | Saved a Pokhara address | Saved, or a clear message | Fail (BUG-044) | [View](screenshots/TC-015-pokhara-address.png) |
 | TC-016 | Changed the invoice contact, then removed the phone | Changes are saved, phone is removed | Fail (BUG-045) | [1](screenshots/TC-016-contact-saved.png), [2](screenshots/TC-016-phone-removed-1.png), [3](screenshots/TC-016-phone-removed-2.png) |
+
+## Part 3: Promo codes
+
+**Result:** 5 passed, 2 failed
+
+Test promo codes were added in the local database, because the Admin Panel has no page for them.
+
+| Test code | What was done | Expected | Result | Evidence |
+|---|---|---|---|---|
+| TC-017 | Applied a wrong code | Clear message, total stays the same | Pass | [View](screenshots/TC-017-wrong-promo.png) |
+| TC-018 | Applied a 10% code | Correct discount and total | Pass | [View](screenshots/TC-018-correct-promo.png) |
+| TC-019 | Bought with the promo code | Receipt shows the discount and correct total | Pass (BUG-032 fixed) | [View](screenshots/TC-019-promo-order.png) |
+| TC-020 | Used a one-time code again | Message, no discount | Pass | [View](screenshots/TC-020-promo-used.png) |
+| TC-021 | Applied an expired code, and a code with a minimum order | Clear message for each | Pass | [1](screenshots/TC-021-expired.png), [2](screenshots/TC-021-minimum.png) |
+| TC-022 | Lowered the quantity below the promo minimum | Discount is removed with a message | Fail (BUG-018, BUG-046) | [1](screenshots/TC-022-promo-6-items.png), [2](screenshots/TC-022-promo-5-items.png) |
+| TC-023 | Lowered the quantity without a promo code | Total updates | Fail (BUG-046) | [1](screenshots/TC-023-quantity-total-1.png), [2](screenshots/TC-023-quantity-total-2.png) |

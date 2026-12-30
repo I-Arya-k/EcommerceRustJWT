@@ -12,6 +12,8 @@
 | BUG-016 | Receipt shows a user ID instead of the customer | Medium | Still open | [View](screenshots/TC-010-normal-order.png) |
 | BUG-017 | Receipt total leaves out the delivery fee when the address is not saved | High | Still open | [1](screenshots/TC-008-no-phone-address.png), [2](screenshots/TC-013-buy-after-delete.png) |
 | BUG-020 | Address and phone still show after sign out | High | Still open | [View](screenshots/TC-012-address-after-signout.png) |
+| BUG-018 | Promo code is not removed when it stops being valid | Low | Still open | [View](screenshots/TC-022-promo-5-items.png) |
+| BUG-032 | New promo codes don't work for customers | High | Fixed | [View](screenshots/TC-019-promo-order.png) |
 
 ## New bugs
 
@@ -26,6 +28,8 @@
 | BUG-043 | Deleted address can still be used for an order | Medium | Open |
 | BUG-044 | Pokhara address can't be saved and the message is not clear | Medium | Open |
 | BUG-045 | Invoice phone number can't be removed | Low | Open |
+| BUG-046 | Total does not update when the quantity changes | High | Open |
+
 
 ### BUG-037: Total includes the delivery fee before an area is chosen
 
@@ -89,3 +93,10 @@
 - **Expected:** The phone number is removed
 - **Actual:** The old phone number comes back
 - **Evidence:** [1](screenshots/TC-016-phone-removed-1.png), [2](screenshots/TC-016-phone-removed-2.png)
+
+### BUG-046: Total does not update when the quantity changes
+
+- **Steps:** Put 5 notebooks in the cart, then click − once
+- **Expected:** Total for 4 items, Rs. 4,163.48
+- **Actual:** Total stays at Rs. 5,179.35, the price for 5 items
+- **Evidence:** [1](screenshots/TC-023-quantity-total-1.png), [2](screenshots/TC-023-quantity-total-2.png)
