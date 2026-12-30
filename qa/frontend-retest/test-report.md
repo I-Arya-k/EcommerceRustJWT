@@ -98,3 +98,19 @@ Test promo codes were added in the local database, because the Admin Panel has n
 | TC-048 | Exported a product to CSV | File has the right details | Pass | [View](screenshots/TC-048-export-csv.png) |
 | TC-049 | Deleted a product | It asks first, then the product is gone | Pass | [1](screenshots/TC-049-delete-question.png), [2](screenshots/TC-049-admin-list.png), [3](screenshots/TC-049-customer-search.png) |
 | TC-050 | Imported the product from CSV | Product is back with its details | Pass | [1](screenshots/TC-050-import.png), [2](screenshots/TC-050-details-1.png), [3](screenshots/TC-050-details-2.png) |
+
+
+## Part 7: Homepage, search and filters
+
+**Result:** 1 passed, 7 failed
+
+| Test code | What was done | Expected | Result | Evidence |
+|---|---|---|---|---|
+| TC-051 | Clicked a department | Page goes to its products | Fail (BUG-004) | [1](screenshots/BUG-004-department.png), [2](screenshots/BUG-004-all-products.png) |
+| TC-052 | Checked Featured Deals | Only discounted products show | Fail (BUG-002) | [View](screenshots/BUG-002-featured-deals.png) |
+| TC-053 | Clicked Shop Workspace on the banner | Page goes to the Workspace products | Fail (BUG-004) | [1](screenshots/TC-053-banner.png), [2](screenshots/TC-053-shop-workspace.png), [3](screenshots/TC-053-workspace-list.png) |
+| TC-054 | Clicked the footer links | Each link opens its page | Fail (BUG-005) | [View](screenshots/TC-054-help-center.png) |
+| TC-055 | Searched by SKU WORK-001 | Product shows in the list | Fail (BUG-006) | [1](screenshots/TC-055-suggestions.png), [2](screenshots/TC-055-list.png) |
+| TC-056 | Typed wrong prices in the price filter | A message explains the wrong price | Fail (BUG-007) | [1](screenshots/TC-056-min-above-max.png), [2](screenshots/TC-056-negative-price.png) |
+| TC-057 | Compared 3 products and tried to add a 4th | Right details, and a message for the 4th | Pass | [1](screenshots/TC-057-limit-message.png), [2](screenshots/TC-057-compare.png) |
+| TC-058 | Tried to order a sold-out product from the cart | Cart says it's out of stock and removes it | Fail (BUG-014, BUG-046) | [1](screenshots/TC-058-cart.png), [2](screenshots/TC-058-proceed.png), [3](screenshots/TC-058-after-refresh.png) |

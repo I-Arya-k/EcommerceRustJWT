@@ -4,7 +4,7 @@
 
 | Bug ID | Bug | Severity | Status | Evidence |
 |---|---|---|---|---|
-| BUG-004 | Page jumps to the wrong place when a department is clicked | High | Still open | [1](screenshots/BUG-004-department.png), [2](screenshots/BUG-004-all-products.png) |
+| BUG-004 | Page jumps to the wrong place when filters change (department, banner button, Reset) | High | Still open | [1](screenshots/BUG-004-department.png), [2](screenshots/BUG-004-all-products.png), [3](screenshots/TC-053-shop-workspace.png), [4](screenshots/BUG-004-reset.png) |
 | BUG-008 | Wrong EMI for products under Rs. 1,200 | Low | Still open | [View](screenshots/TC-014-product-window.png) |
 | BUG-012 | Password with only spaces is accepted | Medium | Still open | [View](screenshots/TC-006-spaces-password-2.png) |
 | BUG-013 | Cart category changes to "General" after refresh | Low | Fixed | [View](screenshots/TC-004-refresh.png) |
@@ -21,10 +21,16 @@
 | BUG-018 | Promo code is not removed when it stops being valid | Low | Still open | [View](screenshots/TC-022-promo-5-items.png) |
 | BUG-032 | New promo codes don't work for customers | High | Fixed | [View](screenshots/TC-019-promo-order.png) |
 | BUG-027 | Removed SKU comes back after saving | Low | Still open | [View](screenshots/TC-043-sku.png) |
-| BUG-028 | Other categories disappear from the filter after choosing one | Low | Still open | [1](screenshots/TC-044-before.png), [2](screenshots/TC-044-category-filter.png) |
+| BUG-028 | Some categories are missing in the admin filter, and more disappear after choosing one | Medium | Still open | [1](screenshots/TC-044-before.png), [2](screenshots/TC-044-category-filter.png) |
 | BUG-029 | Wrong message for a high price with 2 decimals | Low | Fixed | [View](screenshots/TC-045-big-price.png) |
 | BUG-030 | No warning when deleting an image that a product uses | Medium | Still open | [1](screenshots/TC-047-delete-image.png), [2](screenshots/TC-047-customer-view.png) |
 | BUG-031 | Message for a big image says 6 MB, but the limit is 5 MB | Low | Partly fixed | [View](screenshots/TC-046-big-image.png) |
+| BUG-001 | Banner button opens an empty page when the category has no products | Low | Not retested (the category has products now) | [View](screenshots/TC-053-workspace-list.png) |
+| BUG-002 | Featured Deals shows products with no discount | Low | Still open | [View](screenshots/BUG-002-featured-deals.png) |
+| BUG-005 | Footer links don't open any page | Medium | Still open | [View](screenshots/TC-054-help-center.png) |
+| BUG-006 | Searching by SKU shows no products in the list | Medium | Still open | [1](screenshots/TC-055-suggestions.png), [2](screenshots/TC-055-list.png) |
+| BUG-007 | Price filter accepts wrong prices | Low | Still open | [1](screenshots/TC-056-min-above-max.png), [2](screenshots/TC-056-negative-price.png) |
+| BUG-014 | Sold-out product comes back to the cart after a refresh (the message is fixed) | Medium | Partly fixed | [1](screenshots/TC-058-proceed.png), [2](screenshots/TC-058-after-refresh.png) |
 
 ## New bugs
 
