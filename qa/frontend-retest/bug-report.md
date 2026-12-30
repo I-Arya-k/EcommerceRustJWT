@@ -12,6 +12,11 @@
 | BUG-016 | Receipt shows a user ID instead of the customer | Medium | Still open | [View](screenshots/TC-010-normal-order.png) |
 | BUG-017 | Receipt total leaves out the delivery fee when the address is not saved | High | Still open | [1](screenshots/TC-008-no-phone-address.png), [2](screenshots/TC-013-buy-after-delete.png) |
 | BUG-020 | Address and phone still show after sign out | High | Still open | [View](screenshots/TC-012-address-after-signout.png) |
+| BUG-021 | Order list shows no products (totals are fixed) | High | Partly fixed | [View](screenshots/TC-032-order-list.png) |
+| BUG-022 | Receipt from order history has no products (payment method is fixed) | High | Partly fixed | [View](screenshots/TC-032-history-receipt.png) |
+| BUG-023 | Refresh button in Orders does not update the status | Medium | Still open | [1](screenshots/TC-034-customer-refresh.png), [2](screenshots/TC-034-after-reload.png) |
+| BUG-024 | Status history shows Pending for every step | Medium | Fixed | [View](screenshots/TC-034-admin-history.png) |
+| BUG-025 | Wrong shipped date | Low | Still open | [View](screenshots/TC-034-admin-history.png) |
 | BUG-026 | Total Users is missing on the dashboard | Medium | Fixed | [View](screenshots/TC-024-tax-settings.png) |
 | BUG-018 | Promo code is not removed when it stops being valid | Low | Still open | [View](screenshots/TC-022-promo-5-items.png) |
 | BUG-032 | New promo codes don't work for customers | High | Fixed | [View](screenshots/TC-019-promo-order.png) |
@@ -33,6 +38,10 @@
 | BUG-047 | Tax is not mentioned before the cart | Medium | Open |
 | BUG-048 | Admin Panel has no page for promo codes | Medium | Open |
 | BUG-049 | Special tax can't be removed from a product | Medium | Open |
+| BUG-050 | Delivery fee is lost when an admin changes the quantity in an order | High | Open |
+| BUG-051 | Admin can't see the customer's name and phone number in an order | High | Open |
+| BUG-052 | Orders from before the update show the product price as shipping | Medium | Open |
+| BUG-053 | Pending Orders number changes when orders are filtered | Medium | Open |
 
 
 ### BUG-037: Total includes the delivery fee before an area is chosen
@@ -109,7 +118,7 @@
 
 - **Steps:** Open a product window, then add the product to the cart
 - **Expected:** The product window says that 13% tax is added
-- **Actual:** It only shows Rs. 899. The cart charges Rs. 1,015.87
+- **Actual:** It only shows Rs. 899. The cart charges Rs. 1,015.87. This happens when the product uses the store's default tax
 - **Evidence:** [1](screenshots/TC-014-product-window.png), [2](screenshots/TC-014-cart-fee.png)
 
 ### BUG-048: Admin Panel has no page for promo codes
@@ -125,3 +134,31 @@
 - **Expected:** The product uses the store tax (13%) again
 - **Actual:** The 20% tax comes back
 - **Evidence:** [1](screenshots/TC-030-edit-again.png), [2](screenshots/TC-030-cart.png)
+
+### BUG-050: Delivery fee is lost when an admin changes the quantity in an order
+
+- **Steps:** In Orders, change 1 notebook to 2
+- **Expected:** Total is Rs. 2,131.74
+- **Actual:** Total is Rs. 2,031.74, without the Rs. 100 delivery fee
+- **Evidence:** [1](screenshots/TC-033-before.png), [2](screenshots/TC-033-after.png)
+
+### BUG-051: Admin can't see the customer's name and phone number in an order
+
+- **Steps:** Buy with a saved address, then open the order as admin
+- **Expected:** Name and phone number are shown for delivery
+- **Actual:** Only the address and a user ID are shown
+- **Evidence:** [View](screenshots/TC-033-before.png)
+
+### BUG-052: Orders from before the update show the product price as shipping
+
+- **Steps:** As admin, open an order made on 29 December
+- **Expected:** Correct subtotal and shipping
+- **Actual:** Subtotal is Rs. 0 and shipping is Rs. 1,999
+- **Evidence:** [View](screenshots/TC-036-admin-cancel.png)
+
+### BUG-053: Pending Orders number changes when orders are filtered
+
+- **Steps:** In Orders, click the Shipped filter
+- **Expected:** Pending Orders stays at 2
+- **Actual:** Pending Orders changes to 0
+- **Evidence:** [1](screenshots/TC-039-all.png), [2](screenshots/TC-039-shipped.png)

@@ -65,3 +65,17 @@ Test promo codes were added in the local database, because the Admin Panel has n
 | TC-030 | Removed the special tax from the product | Product uses the store tax again | Fail (BUG-049) | [1](screenshots/TC-030-edit-again.png), [2](screenshots/TC-030-cart.png) |
 | TC-031 | Applied tax to all products and deleted a rate | All products use 13% VAT | Pass | [1](screenshots/TC-031-apply-all.png), [2](screenshots/TC-031-rate-deleted.png), [3](screenshots/TC-031-cart.png) |
 
+## Part 5: Orders and receipts
+
+**Result:** 4 passed, 4 failed
+
+| Test code | What was done | Expected | Result | Evidence |
+|---|---|---|---|---|
+| TC-032 | Opened Orders and a receipt from the history | Products and correct totals | Fail (BUG-021, BUG-022) | [1](screenshots/TC-032-order-list.png), [2](screenshots/TC-032-history-receipt.png) |
+| TC-033 | Admin changed the quantity in an order | Total includes the delivery fee | Fail (BUG-050, BUG-051) | [1](screenshots/TC-033-before.png), [2](screenshots/TC-033-after.png) |
+| TC-034 | Admin shipped the order, customer clicked Refresh | Correct history, date and status | Fail (BUG-023, BUG-025), BUG-024 fixed | [1](screenshots/TC-034-admin-history.png), [2](screenshots/TC-034-customer-refresh.png), [3](screenshots/TC-034-after-reload.png) |
+| TC-035 | Customer cancelled an order | Order is cancelled, stock goes up | Pass | [1](screenshots/TC-035-cancelled.png), [2](screenshots/TC-035-stock.png) |
+| TC-036 | Admin cancelled an order with a reason | Customer sees the reason | Pass | [1](screenshots/TC-036-admin-cancel.png), [2](screenshots/TC-036-customer-reason.png) |
+| TC-037 | Clicked Buy all again | Product is added, total is correct | Pass | [View](screenshots/TC-037-buy-again.png) |
+| TC-038 | Downloaded a receipt | Same information as the website | Pass | [View](screenshots/TC-038-downloaded-receipt.png) |
+| TC-039 | Filtered orders by Shipped | List changes, Pending Orders stays the same | Fail (BUG-053) | [1](screenshots/TC-039-all.png), [2](screenshots/TC-039-shipped.png) |
