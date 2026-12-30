@@ -1,6 +1,7 @@
 use axum::{
+    body::Bytes,
     extract::{
-        rejection::{JsonRejection, QueryRejection},
+        rejection::{BytesRejection, JsonRejection, QueryRejection},
         FromRequest, Query, Request,
     },
     http::StatusCode,
@@ -17,6 +18,7 @@ pub enum AppError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
+    PayloadTooLarge(String),
     Internal(String),
 }
 
@@ -40,6 +42,7 @@ impl IntoResponse for AppError {
             Self::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
             Self::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             Self::Conflict(msg) => (StatusCode::CONFLICT, msg),
+            Self::PayloadTooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg),
             Self::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
         };
 
@@ -79,6 +82,38 @@ where
         match Json::<T>::from_request(req, state).await {
             Ok(Json(value)) => Ok(Self(value)),
             Err(rejection) => Err(AppError::BadRequest(rejection.body_text())),
+        }
+    }
+}
+
+/// Bytes extractor that returns consistent JSON errors instead of plain text
+/// (e.g. 413 Payload Too Large when exceeding DefaultBodyLimit).
+pub struct AppBytes(pub Bytes);
+
+impl<S> FromRequest<S> for AppBytes
+where
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Bytes::from_request(req, state).await {
+            Ok(bytes) => Ok(Self(bytes)),
+            Err(rejection) => {
+                let status = rejection.status();
+                let msg = rejection.body_text();
+                match (rejection, status) {
+                    (BytesRejection::FailedToBufferBody(_), StatusCode::PAYLOAD_TOO_LARGE) => {
+                        Err(AppError::PayloadTooLarge(
+                            "Upload exceeds maximum allowed body size of 6 MB".to_string(),
+                        ))
+                    }
+                    (_, StatusCode::PAYLOAD_TOO_LARGE) => Err(AppError::PayloadTooLarge(
+                        "Upload exceeds maximum allowed body size of 6 MB".to_string(),
+                    )),
+                    _ => Err(AppError::BadRequest(msg)),
+                }
+            }
         }
     }
 }

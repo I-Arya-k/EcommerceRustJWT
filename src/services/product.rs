@@ -12,9 +12,9 @@ use crate::{
     services::upload::{insert_image_in_tx, ParsedUpload},
 };
 
-const PRODUCT_SELECT_ALL: &str = "SELECT id, name, description, CAST(price AS CHAR) AS price_str, stock, category, image_url, sku, is_active, created_by, created_at, updated_at FROM products";
-const PRODUCT_SELECT_BY_ID_ADMIN: &str = "SELECT id, name, description, CAST(price AS CHAR) AS price_str, stock, category, image_url, sku, is_active, created_by, created_at, updated_at FROM products WHERE id = ?";
-const PRODUCT_SELECT_BY_ID_PUBLIC: &str = "SELECT id, name, description, CAST(price AS CHAR) AS price_str, stock, category, image_url, sku, is_active, created_by, created_at, updated_at FROM products WHERE id = ? AND is_active = TRUE";
+const PRODUCT_SELECT_ALL: &str = "SELECT id, name, description, CAST(price AS CHAR) AS price_str, stock, category, image_url, sku, is_active, tax_enabled, tax_rate_id, tax_type, CAST(tax_percentage AS CHAR) AS tax_percentage_str, price_includes_tax, created_by, created_at, updated_at FROM products";
+const PRODUCT_SELECT_BY_ID_ADMIN: &str = "SELECT id, name, description, CAST(price AS CHAR) AS price_str, stock, category, image_url, sku, is_active, tax_enabled, tax_rate_id, tax_type, CAST(tax_percentage AS CHAR) AS tax_percentage_str, price_includes_tax, created_by, created_at, updated_at FROM products WHERE id = ?";
+const PRODUCT_SELECT_BY_ID_PUBLIC: &str = "SELECT id, name, description, CAST(price AS CHAR) AS price_str, stock, category, image_url, sku, is_active, tax_enabled, tax_rate_id, tax_type, CAST(tax_percentage AS CHAR) AS tax_percentage_str, price_includes_tax, created_by, created_at, updated_at FROM products WHERE id = ? AND is_active = TRUE";
 
 const MAX_PRICE_CENTS: i64 = 999_999_999_999; // 9,999,999,999.99 for DECIMAL(12, 2)
 
@@ -37,7 +37,8 @@ fn format_price_decimal(price: f64, allow_zero: bool) -> Result<String, AppError
 
     let scaled = price * 100.0;
     let rounded = scaled.round();
-    if (scaled - rounded).abs() > 1e-6 {
+    let tolerance = 1e-6_f64.max(scaled.abs() * 1e-14);
+    if (scaled - rounded).abs() > tolerance {
         return Err(AppError::BadRequest(
             "Price can have at most 2 decimal places".to_string(),
         ));
@@ -372,6 +373,23 @@ pub fn parse_create_product_form(
         _ => None,
     };
 
+    let tax_enabled = match fields.get("tax_enabled") {
+        Some(raw) if !raw.trim().is_empty() => Some(parse_bool_field("tax_enabled", raw)?),
+        _ => None,
+    };
+    let tax_rate_id = fields.get("tax_rate_id").cloned();
+    let tax_type = fields.get("tax_type").cloned();
+    let tax_percentage = match fields.get("tax_percentage") {
+        Some(raw) if !raw.trim().is_empty() => Some(raw.trim().parse::<f64>().map_err(|_| {
+            AppError::BadRequest("Field 'tax_percentage' must be a valid number".to_string())
+        })?),
+        _ => None,
+    };
+    let price_includes_tax = match fields.get("price_includes_tax") {
+        Some(raw) if !raw.trim().is_empty() => Some(parse_bool_field("price_includes_tax", raw)?),
+        _ => None,
+    };
+
     Ok(CreateProductRequest {
         name,
         description,
@@ -381,6 +399,11 @@ pub fn parse_create_product_form(
         image_url,
         sku,
         is_active,
+        tax_enabled,
+        tax_rate_id,
+        tax_type,
+        tax_percentage,
+        price_includes_tax,
     })
 }
 
@@ -406,6 +429,21 @@ pub fn parse_update_product_form(
         _ => None,
     };
 
+    let tax_enabled = match fields.get("tax_enabled") {
+        Some(raw) if !raw.trim().is_empty() => Some(parse_bool_field("tax_enabled", raw)?),
+        _ => None,
+    };
+    let tax_percentage = match fields.get("tax_percentage") {
+        Some(raw) if !raw.trim().is_empty() => Some(raw.trim().parse::<f64>().map_err(|_| {
+            AppError::BadRequest("Field 'tax_percentage' must be a valid number".to_string())
+        })?),
+        _ => None,
+    };
+    let price_includes_tax = match fields.get("price_includes_tax") {
+        Some(raw) if !raw.trim().is_empty() => Some(parse_bool_field("price_includes_tax", raw)?),
+        _ => None,
+    };
+
     Ok(UpdateProductRequest {
         name: fields.get("name").cloned(),
         description: fields.get("description").cloned(),
@@ -415,6 +453,11 @@ pub fn parse_update_product_form(
         image_url: fields.get("image_url").cloned(),
         sku: fields.get("sku").cloned(),
         is_active,
+        tax_enabled,
+        tax_rate_id: fields.get("tax_rate_id").cloned(),
+        tax_type: fields.get("tax_type").cloned(),
+        tax_percentage,
+        price_includes_tax,
     })
 }
 
@@ -451,6 +494,14 @@ pub async fn create_product_with_image(
     };
     let sku = validate_optional_text(request.sku, "SKU", 64)?;
     let is_active = request.is_active.unwrap_or(true);
+    let tax_enabled = request.tax_enabled.unwrap_or(true);
+    let tax_rate_id = validate_optional_text(request.tax_rate_id, "Tax rate ID", 36)?;
+    let tax_type = validate_optional_text(request.tax_type, "Tax type", 100)?;
+    let tax_percentage = match request.tax_percentage {
+        Some(p) => Some(crate::services::tax::validate_tax_rate(p)?),
+        None => None,
+    };
+    let price_includes_tax = request.price_includes_tax;
 
     let product_id = Uuid::new_v4().to_string();
 
@@ -468,8 +519,9 @@ pub async fn create_product_with_image(
 
     sqlx::query(
         "INSERT INTO products
-            (id, name, description, price, stock, category, image_url, sku, is_active, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, name, description, price, stock, category, image_url, sku, is_active,
+             tax_enabled, tax_rate_id, tax_type, tax_percentage, price_includes_tax, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&product_id)
     .bind(&name)
@@ -480,6 +532,11 @@ pub async fn create_product_with_image(
     .bind(&image_url)
     .bind(&sku)
     .bind(is_active)
+    .bind(tax_enabled)
+    .bind(&tax_rate_id)
+    .bind(&tax_type)
+    .bind(&tax_percentage)
+    .bind(price_includes_tax)
     .bind(admin_id)
     .execute(&mut *tx)
     .await
@@ -607,6 +664,20 @@ pub async fn update_product_with_image(
     };
 
     let is_active = request.is_active.unwrap_or(existing.is_active);
+    let tax_enabled = request.tax_enabled.unwrap_or(existing.tax_enabled);
+    let tax_rate_id = match request.tax_rate_id {
+        Some(v) => validate_optional_text(Some(v), "Tax rate ID", 36)?,
+        None => existing.tax_rate_id,
+    };
+    let tax_type = match request.tax_type {
+        Some(v) => validate_optional_text(Some(v), "Tax type", 100)?,
+        None => existing.tax_type,
+    };
+    let tax_percentage = match request.tax_percentage {
+        Some(p) => Some(crate::services::tax::validate_tax_rate(p)?),
+        None => existing.tax_percentage.map(|p| format!("{p:.2}")),
+    };
+    let price_includes_tax = request.price_includes_tax.or(existing.price_includes_tax);
 
     let mut tx = pool.begin().await.map_err(AppError::internal_db)?;
 
@@ -622,7 +693,8 @@ pub async fn update_product_with_image(
 
     sqlx::query(
         "UPDATE products
-         SET name = ?, description = ?, price = ?, stock = ?, category = ?, image_url = ?, sku = ?, is_active = ?
+         SET name = ?, description = ?, price = ?, stock = ?, category = ?, image_url = ?, sku = ?, is_active = ?,
+             tax_enabled = ?, tax_rate_id = ?, tax_type = ?, tax_percentage = ?, price_includes_tax = ?
          WHERE id = ?",
     )
     .bind(&name)
@@ -633,6 +705,11 @@ pub async fn update_product_with_image(
     .bind(&image_url)
     .bind(&sku)
     .bind(is_active)
+    .bind(tax_enabled)
+    .bind(&tax_rate_id)
+    .bind(&tax_type)
+    .bind(&tax_percentage)
+    .bind(price_includes_tax)
     .bind(product_id)
     .execute(&mut *tx)
     .await
@@ -653,16 +730,46 @@ pub async fn update_product_with_image(
 // DELETE PRODUCT (ADMIN)
 // ==============================
 
+fn extract_upload_id(image_url: &str) -> Option<&str> {
+    let marker = "/uploads/";
+    let idx = image_url.find(marker)?;
+    let rest = &image_url[idx + marker.len()..];
+    let id = rest.split(['?', '#']).next().unwrap_or("").trim();
+    if id.is_empty() || id.contains('/') {
+        return None;
+    }
+    Some(id)
+}
+
 pub async fn delete_product(pool: &MySqlPool, product_id: &str) -> Result<(), AppError> {
-    let result = sqlx::query("DELETE FROM products WHERE id = ?")
+    let mut tx = pool.begin().await.map_err(AppError::internal_db)?;
+
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT image_url FROM products WHERE id = ?")
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(AppError::internal_db)?;
+
+    let Some((image_url,)) = row else {
+        return Err(AppError::NotFound("Product not found".to_string()));
+    };
+
+    sqlx::query("DELETE FROM products WHERE id = ?")
         .bind(product_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(AppError::internal_db)?;
 
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound("Product not found".to_string()));
+    if let Some(image_id) = image_url.as_deref().and_then(extract_upload_id) {
+        sqlx::query("DELETE FROM product_images WHERE id = ?")
+            .bind(image_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(AppError::internal_db)?;
     }
+
+    tx.commit().await.map_err(AppError::internal_db)?;
 
     Ok(())
 }
@@ -680,8 +787,8 @@ pub async fn get_dashboard_stats(pool: &MySqlPool) -> Result<(i64, i64, i64, i64
     let (total_products, active_products, low_stock_products): (i64, i64, i64) = sqlx::query_as(
         "SELECT
             COUNT(*),
-            COALESCE(SUM(CASE WHEN is_active = TRUE THEN 1 ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN is_active = TRUE AND stock <= 5 THEN 1 ELSE 0 END), 0)
+            CAST(COALESCE(SUM(CASE WHEN is_active = TRUE THEN 1 ELSE 0 END), 0) AS SIGNED),
+            CAST(COALESCE(SUM(CASE WHEN is_active = TRUE AND stock <= 5 THEN 1 ELSE 0 END), 0) AS SIGNED)
          FROM products",
     )
     .fetch_one(pool)
@@ -712,6 +819,14 @@ mod tests {
         assert!(format_price_decimal(f64::NAN, false).is_err());
         assert!(format_price_decimal(f64::INFINITY, false).is_err());
         assert!(format_price_decimal(19.999, false).is_err());
+        assert_eq!(
+            format_price_decimal(9_999_999_999.99, false).unwrap(),
+            "9999999999.99"
+        );
+        assert_eq!(
+            format_price_decimal(123_456_789.99, false).unwrap(),
+            "123456789.99"
+        );
         assert!(format_price_decimal(10_000_000_000.0, false).is_err());
     }
 
@@ -765,5 +880,17 @@ mod tests {
         let patched = parse_update_product_form(&patch_fields).unwrap();
         assert_eq!(patched.stock, Some(8));
         assert!(patched.name.is_none());
+    }
+
+    #[test]
+    fn extracts_upload_id_from_image_url() {
+        assert_eq!(
+            extract_upload_id("http://localhost:3000/uploads/abc-123"),
+            Some("abc-123")
+        );
+        assert_eq!(extract_upload_id("/uploads/def-456?v=1"), Some("def-456"));
+        assert_eq!(extract_upload_id("https://cdn.example.com/img.png"), None);
+        assert_eq!(extract_upload_id("/uploads/"), None);
+        assert_eq!(extract_upload_id("/uploads/a/b"), None);
     }
 }

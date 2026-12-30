@@ -1,4 +1,6 @@
 pub mod auth;
 pub mod cart;
+pub mod checkout;
 pub mod order;
 pub mod product;
+pub mod tax;

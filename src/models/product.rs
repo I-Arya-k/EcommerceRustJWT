@@ -13,6 +13,11 @@ pub struct ProductRow {
     pub image_url: Option<String>,
     pub sku: Option<String>,
     pub is_active: bool,
+    pub tax_enabled: bool,
+    pub tax_rate_id: Option<String>,
+    pub tax_type: Option<String>,
+    pub tax_percentage_str: Option<String>,
+    pub price_includes_tax: Option<bool>,
     pub created_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -29,6 +34,11 @@ pub struct Product {
     pub image_url: Option<String>,
     pub sku: Option<String>,
     pub is_active: bool,
+    pub tax_enabled: bool,
+    pub tax_rate_id: Option<String>,
+    pub tax_type: Option<String>,
+    pub tax_percentage: Option<f64>,
+    pub price_includes_tax: Option<bool>,
     pub created_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -37,6 +47,10 @@ pub struct Product {
 impl ProductRow {
     pub fn into_product(self) -> Product {
         let price = self.price_str.parse::<f64>().unwrap_or(0.0);
+        let tax_percentage = self
+            .tax_percentage_str
+            .as_deref()
+            .and_then(|s| s.parse::<f64>().ok());
         Product {
             id: self.id,
             name: self.name,
@@ -47,6 +61,11 @@ impl ProductRow {
             image_url: self.image_url,
             sku: self.sku,
             is_active: self.is_active,
+            tax_enabled: self.tax_enabled,
+            tax_rate_id: self.tax_rate_id,
+            tax_type: self.tax_type,
+            tax_percentage,
+            price_includes_tax: self.price_includes_tax,
             created_by: self.created_by,
             created_at: self.created_at,
             updated_at: self.updated_at,

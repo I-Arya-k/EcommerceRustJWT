@@ -10,6 +10,11 @@ pub struct CreateProductRequest {
     pub image_url: Option<String>,
     pub sku: Option<String>,
     pub is_active: Option<bool>,
+    pub tax_enabled: Option<bool>,
+    pub tax_rate_id: Option<String>,
+    pub tax_type: Option<String>,
+    pub tax_percentage: Option<f64>,
+    pub price_includes_tax: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -22,6 +27,11 @@ pub struct UpdateProductRequest {
     pub image_url: Option<String>,
     pub sku: Option<String>,
     pub is_active: Option<bool>,
+    pub tax_enabled: Option<bool>,
+    pub tax_rate_id: Option<String>,
+    pub tax_type: Option<String>,
+    pub tax_percentage: Option<f64>,
+    pub price_includes_tax: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

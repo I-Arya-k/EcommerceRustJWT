@@ -1,5 +1,4 @@
 use axum::{
-    body::Bytes,
     extract::{Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
@@ -8,7 +7,7 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::{
-    error::AppError,
+    error::{AppBytes, AppError},
     middleware::admin::AdminUser,
     services::upload,
     state::AppState,
@@ -46,7 +45,7 @@ pub async fn upload_image(
     State(state): State<AppState>,
     admin: AdminUser,
     headers: HeaderMap,
-    body: Bytes,
+    AppBytes(body): AppBytes,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let content_type = headers
         .get(header::CONTENT_TYPE)

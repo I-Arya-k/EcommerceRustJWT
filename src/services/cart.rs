@@ -17,10 +17,15 @@ SELECT
     p.image_url,
     p.is_active,
     ci.quantity,
+    p.tax_enabled,
+    COALESCE(p.tax_type, tr.name) AS tax_type,
+    CAST(COALESCE(p.tax_percentage, tr.rate) AS CHAR) AS tax_percentage_str,
+    p.price_includes_tax,
     ci.created_at,
     ci.updated_at
 FROM cart_items ci
 INNER JOIN products p ON p.id = ci.product_id
+LEFT JOIN tax_rates tr ON tr.id = p.tax_rate_id
 WHERE ci.user_id = ?
 ORDER BY ci.created_at ASC, ci.id ASC";
 
@@ -43,27 +48,83 @@ fn build_cart_summary(items: Vec<CartItem>) -> CartSummary {
     let total_quantity: i64 = items.iter().map(|i| i.quantity as i64).sum();
     let subtotal_cents: i64 = items
         .iter()
+        .map(|i| (i.subtotal * 100.0).round() as i64)
+        .sum();
+    let tax_cents: i64 = items
+        .iter()
+        .map(|i| (i.tax_amount * 100.0).round() as i64)
+        .sum();
+    let total_cents: i64 = items
+        .iter()
         .map(|i| (i.line_total * 100.0).round() as i64)
         .sum();
-    let subtotal = subtotal_cents as f64 / 100.0;
 
     CartSummary {
         items,
         item_count,
         total_quantity,
-        subtotal,
-        total: subtotal,
+        subtotal: subtotal_cents as f64 / 100.0,
+        tax_amount: tax_cents as f64 / 100.0,
+        total: total_cents as f64 / 100.0,
     }
 }
 
 pub async fn get_cart(pool: &MySqlPool, user_id: &str) -> Result<CartSummary, AppError> {
+    let settings = crate::services::tax::get_tax_settings(pool).await?;
     let rows: Vec<CartItemRow> = sqlx::query_as(CART_SELECT_BY_USER)
         .bind(user_id)
         .fetch_all(pool)
         .await
         .map_err(AppError::internal_db)?;
 
-    let items = rows.into_iter().map(CartItemRow::into_cart_item).collect();
+    let items = rows
+        .into_iter()
+        .map(|row| {
+            let unit_price = row.unit_price_str.parse::<f64>().unwrap_or(0.0);
+            let unit_price_cents = (unit_price * 100.0).round() as i64;
+            let effective_enabled = settings.tax_enabled && row.tax_enabled;
+            let effective_rate = row
+                .tax_percentage_str
+                .as_deref()
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(settings.default_tax_rate);
+            let effective_inclusive = row
+                .price_includes_tax
+                .unwrap_or(settings.price_includes_tax);
+
+            let tax_res = crate::services::tax::calculate_line_tax(
+                unit_price_cents,
+                row.quantity,
+                effective_enabled,
+                effective_rate,
+                effective_inclusive,
+            );
+
+            CartItem {
+                id: row.id,
+                product_id: row.product_id,
+                product_name: row.product_name,
+                unit_price,
+                stock: row.stock,
+                image_url: row.image_url,
+                is_active: row.is_active,
+                quantity: row.quantity,
+                subtotal: tax_res.subtotal_cents as f64 / 100.0,
+                tax_enabled: effective_enabled,
+                tax_name: row.tax_type.or_else(|| Some("VAT".to_string())),
+                tax_rate: if effective_enabled {
+                    effective_rate
+                } else {
+                    0.0
+                },
+                price_includes_tax: effective_inclusive,
+                tax_amount: tax_res.tax_cents as f64 / 100.0,
+                line_total: tax_res.total_cents as f64 / 100.0,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            }
+        })
+        .collect();
     Ok(build_cart_summary(items))
 }
 
@@ -247,7 +308,13 @@ mod tests {
                 image_url: None,
                 is_active: true,
                 quantity: 2,
-                line_total: 39.98,
+                subtotal: 39.98,
+                tax_enabled: true,
+                tax_name: Some("VAT".into()),
+                tax_rate: 13.0,
+                price_includes_tax: false,
+                tax_amount: 5.20,
+                line_total: 45.18,
                 created_at: now,
                 updated_at: now,
             },
@@ -260,6 +327,12 @@ mod tests {
                 image_url: None,
                 is_active: true,
                 quantity: 3,
+                subtotal: 16.50,
+                tax_enabled: false,
+                tax_name: None,
+                tax_rate: 0.0,
+                price_includes_tax: false,
+                tax_amount: 0.0,
                 line_total: 16.50,
                 created_at: now,
                 updated_at: now,
@@ -270,6 +343,7 @@ mod tests {
         assert_eq!(summary.item_count, 2);
         assert_eq!(summary.total_quantity, 5);
         assert_eq!(summary.subtotal, 56.48);
-        assert_eq!(summary.total, 56.48);
+        assert_eq!(summary.tax_amount, 5.20);
+        assert_eq!(summary.total, 61.68);
     }
 }

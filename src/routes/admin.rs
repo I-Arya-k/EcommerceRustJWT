@@ -1,5 +1,4 @@
 use axum::{
-    body::Bytes,
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
     Json,
@@ -7,7 +6,7 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::{
-    error::{AppError, AppJson, AppQuery},
+    error::{AppBytes, AppError, AppJson, AppQuery},
     middleware::admin::AdminUser,
     routes::upload::resolve_base_url,
     schemas::product::{CreateProductRequest, ProductListQuery},
@@ -66,7 +65,7 @@ pub async fn create_product(
     State(state): State<AppState>,
     admin: AdminUser,
     headers: HeaderMap,
-    body: Bytes,
+    AppBytes(body): AppBytes,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let content_type = headers
         .get(header::CONTENT_TYPE)
@@ -121,7 +120,7 @@ pub async fn update_product(
     admin: AdminUser,
     Path(id): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    AppBytes(body): AppBytes,
 ) -> Result<Json<Value>, AppError> {
     let content_type = headers
         .get(header::CONTENT_TYPE)

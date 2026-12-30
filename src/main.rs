@@ -123,6 +123,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .delete(routes::admin::delete_product)
                 .layer(DefaultBodyLimit::max(services::upload::MAX_UPLOAD_BODY_BYTES)),
         )
+        // Public tax settings route
+        .route("/tax/settings", get(routes::tax::get_public_settings))
+        // Checkout, Locations, Addresses & Promo routes
+        .route("/api/locations/regions", get(routes::checkout::list_regions))
+        .route("/api/locations/cities", get(routes::checkout::list_cities))
+        .route("/api/locations/areas", get(routes::checkout::list_areas))
+        .route(
+            "/api/addresses",
+            get(routes::checkout::list_addresses).post(routes::checkout::create_address),
+        )
+        .route(
+            "/api/addresses/{id}",
+            get(routes::checkout::get_address)
+                .put(routes::checkout::update_address)
+                .patch(routes::checkout::update_address)
+                .delete(routes::checkout::delete_address),
+        )
+        .route(
+            "/api/checkout/invoice-contact",
+            get(routes::checkout::get_invoice_contact)
+                .patch(routes::checkout::update_invoice_contact),
+        )
+        .route(
+            "/api/checkout/apply-promo",
+            post(routes::checkout::apply_promo),
+        )
+        .route(
+            "/api/checkout/summary",
+            post(routes::checkout::checkout_summary),
+        )
+        .route(
+            "/api/orders/checkout",
+            post(routes::checkout::checkout_order),
+        )
+        // Admin tax management routes
+        .route(
+            "/admin/tax/settings",
+            get(routes::tax::get_settings)
+                .put(routes::tax::update_settings)
+                .patch(routes::tax::update_settings),
+        )
+        .route("/admin/tax/apply-global", post(routes::tax::apply_global))
+        .route(
+            "/admin/tax/rates",
+            get(routes::tax::list_rates).post(routes::tax::create_rate),
+        )
+        .route(
+            "/admin/tax/rates/{id}",
+            axum::routing::put(routes::tax::update_rate)
+                .patch(routes::tax::update_rate)
+                .delete(routes::tax::delete_rate),
+        )
         // Admin order management routes
         .route("/admin/orders", get(routes::order::admin_list_orders))
         .route("/admin/orders/{id}", get(routes::order::admin_get_order))

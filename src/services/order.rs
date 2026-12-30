@@ -12,9 +12,9 @@ use crate::{
     },
 };
 
-const ORDER_SELECT: &str = "SELECT id, user_id, status, CAST(total_amount AS CHAR) AS total_amount_str, shipping_address, notes, created_at, updated_at FROM orders";
-const ORDER_SELECT_BY_ID: &str = "SELECT id, user_id, status, CAST(total_amount AS CHAR) AS total_amount_str, shipping_address, notes, created_at, updated_at FROM orders WHERE id = ?";
-const ORDER_ITEM_SELECT_BY_ORDER: &str = "SELECT id, order_id, product_id, product_name, CAST(unit_price AS CHAR) AS unit_price_str, quantity, CAST(line_total AS CHAR) AS line_total_str, created_at FROM order_items WHERE order_id = ? ORDER BY created_at ASC, id ASC";
+const ORDER_SELECT: &str = "SELECT id, user_id, status, CAST(subtotal_amount AS CHAR) AS subtotal_amount_str, CAST(tax_amount AS CHAR) AS tax_amount_str, CAST(discount_amount AS CHAR) AS discount_amount_str, CAST(total_amount AS CHAR) AS total_amount_str, payment_method, shipping_address, notes, created_at, updated_at FROM orders";
+const ORDER_SELECT_BY_ID: &str = "SELECT id, user_id, status, CAST(subtotal_amount AS CHAR) AS subtotal_amount_str, CAST(tax_amount AS CHAR) AS tax_amount_str, CAST(discount_amount AS CHAR) AS discount_amount_str, CAST(total_amount AS CHAR) AS total_amount_str, payment_method, shipping_address, notes, created_at, updated_at FROM orders WHERE id = ?";
+const ORDER_ITEM_SELECT_BY_ORDER: &str = "SELECT id, order_id, product_id, product_name, CAST(unit_price AS CHAR) AS unit_price_str, quantity, tax_enabled, tax_name, CAST(tax_rate AS CHAR) AS tax_rate_str, price_includes_tax, CAST(subtotal AS CHAR) AS subtotal_str, CAST(tax_amount AS CHAR) AS tax_amount_str, CAST(line_total AS CHAR) AS line_total_str, created_at FROM order_items WHERE order_id = ? ORDER BY created_at ASC, id ASC";
 const ORDER_HISTORY_SELECT_BY_ORDER: &str = "SELECT id, order_id, old_status, new_status, changed_by, note, created_at FROM order_status_history WHERE order_id = ? ORDER BY created_at ASC, id ASC";
 
 const VALID_STATUSES: &[&str] = &[
@@ -108,13 +108,28 @@ pub async fn create_order_from_cart(
     let shipping_address = validate_shipping_address(&request.shipping_address)?;
     let notes = validate_optional_note(request.notes, 2000)?;
 
+    let tax_settings = crate::services::tax::get_tax_settings(pool).await?;
+
     let mut tx = pool.begin().await.map_err(AppError::internal_db)?;
 
-    // Lock cart rows joined with products
-    let cart_rows: Vec<(String, String, String, i32, bool, i32)> = sqlx::query_as(
-        "SELECT ci.product_id, p.name, CAST(p.price AS CHAR), p.stock, p.is_active, ci.quantity
+    // Lock cart rows joined with products and optional tax_rates
+    let cart_rows: Vec<(
+        String,
+        String,
+        String,
+        i32,
+        bool,
+        i32,
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<bool>,
+    )> = sqlx::query_as(
+        "SELECT ci.product_id, p.name, CAST(p.price AS CHAR), p.stock, p.is_active, ci.quantity,
+                p.tax_enabled, COALESCE(p.tax_type, tr.name), CAST(COALESCE(p.tax_percentage, tr.rate) AS CHAR), p.price_includes_tax
          FROM cart_items ci
          INNER JOIN products p ON p.id = ci.product_id
+         LEFT JOIN tax_rates tr ON tr.id = p.tax_rate_id
          WHERE ci.user_id = ?
          FOR UPDATE",
     )
@@ -128,10 +143,36 @@ pub async fn create_order_from_cart(
     }
 
     let order_id = Uuid::new_v4().to_string();
-    let mut total_cents: i64 = 0;
+    let mut order_subtotal_cents: i64 = 0;
+    let mut order_tax_cents: i64 = 0;
+    let mut order_total_cents: i64 = 0;
 
-    let mut prepared_items: Vec<(String, String, String, i32, String)> = Vec::new();
-    for (product_id, name, price_str, stock, is_active, quantity) in cart_rows {
+    let mut prepared_items: Vec<(
+        String,
+        String,
+        String,
+        i32,
+        bool,
+        Option<String>,
+        String,
+        bool,
+        String,
+        String,
+        String,
+    )> = Vec::new();
+    for (
+        product_id,
+        name,
+        price_str,
+        stock,
+        is_active,
+        quantity,
+        prod_tax_enabled,
+        prod_tax_type,
+        prod_tax_pct_str,
+        prod_price_includes_tax,
+    ) in cart_rows
+    {
         if !is_active {
             return Err(AppError::BadRequest(format!(
                 "Product '{name}' is no longer available"
@@ -144,11 +185,30 @@ pub async fn create_order_from_cart(
         }
 
         let unit_cents = parse_cents(&price_str)?;
-        let line_cents = unit_cents
-            .checked_mul(quantity as i64)
+        let effective_tax_enabled = tax_settings.tax_enabled && prod_tax_enabled;
+        let effective_rate = prod_tax_pct_str
+            .as_deref()
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(tax_settings.default_tax_rate);
+        let effective_inclusive = prod_price_includes_tax.unwrap_or(tax_settings.price_includes_tax);
+        let tax_name = prod_tax_type.or_else(|| Some("VAT".to_string()));
+
+        let tax_res = crate::services::tax::calculate_line_tax(
+            unit_cents,
+            quantity,
+            effective_tax_enabled,
+            effective_rate,
+            effective_inclusive,
+        );
+
+        order_subtotal_cents = order_subtotal_cents
+            .checked_add(tax_res.subtotal_cents)
             .ok_or_else(|| AppError::BadRequest("Order total overflow".to_string()))?;
-        total_cents = total_cents
-            .checked_add(line_cents)
+        order_tax_cents = order_tax_cents
+            .checked_add(tax_res.tax_cents)
+            .ok_or_else(|| AppError::BadRequest("Order total overflow".to_string()))?;
+        order_total_cents = order_total_cents
+            .checked_add(tax_res.total_cents)
             .ok_or_else(|| AppError::BadRequest("Order total overflow".to_string()))?;
 
         // Decrement stock
@@ -159,23 +219,40 @@ pub async fn create_order_from_cart(
             .await
             .map_err(AppError::internal_db)?;
 
+        let applied_rate = if effective_tax_enabled {
+            effective_rate
+        } else {
+            0.0
+        };
+
         prepared_items.push((
             product_id,
             name,
             format_cents(unit_cents),
             quantity,
-            format_cents(line_cents),
+            effective_tax_enabled,
+            tax_name,
+            format!("{applied_rate:.2}"),
+            effective_inclusive,
+            format_cents(tax_res.subtotal_cents),
+            format_cents(tax_res.tax_cents),
+            format_cents(tax_res.total_cents),
         ));
     }
 
-    let total_str = format_cents(total_cents);
+    let subtotal_str = format_cents(order_subtotal_cents);
+    let tax_str = format_cents(order_tax_cents);
+    let total_str = format_cents(order_total_cents);
 
     sqlx::query(
-        "INSERT INTO orders (id, user_id, status, total_amount, shipping_address, notes)
-         VALUES (?, ?, 'pending', ?, ?, ?)",
+        "INSERT INTO orders
+            (id, user_id, status, subtotal_amount, tax_amount, discount_amount, total_amount, shipping_address, notes)
+         VALUES (?, ?, 'pending', ?, ?, '0.00', ?, ?, ?)",
     )
     .bind(&order_id)
     .bind(user_id)
+    .bind(&subtotal_str)
+    .bind(&tax_str)
     .bind(&total_str)
     .bind(&shipping_address)
     .bind(&notes)
@@ -183,12 +260,26 @@ pub async fn create_order_from_cart(
     .await
     .map_err(AppError::internal_db)?;
 
-    for (product_id, product_name, unit_price, quantity, line_total) in prepared_items {
+    for (
+        product_id,
+        product_name,
+        unit_price,
+        quantity,
+        tax_enabled,
+        tax_name,
+        tax_rate,
+        price_includes_tax,
+        subtotal,
+        tax_amount,
+        line_total,
+    ) in prepared_items
+    {
         let item_id = Uuid::new_v4().to_string();
         sqlx::query(
             "INSERT INTO order_items
-                (id, order_id, product_id, product_name, unit_price, quantity, line_total)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (id, order_id, product_id, product_name, unit_price, quantity,
+                 tax_enabled, tax_name, tax_rate, price_includes_tax, subtotal, tax_amount, line_total)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&item_id)
         .bind(&order_id)
@@ -196,6 +287,12 @@ pub async fn create_order_from_cart(
         .bind(&product_name)
         .bind(&unit_price)
         .bind(quantity)
+        .bind(tax_enabled)
+        .bind(&tax_name)
+        .bind(&tax_rate)
+        .bind(price_includes_tax)
+        .bind(&subtotal)
+        .bind(&tax_amount)
         .bind(&line_total)
         .execute(&mut *tx)
         .await
@@ -485,8 +582,9 @@ pub async fn update_order_item(
         )));
     }
 
-    let item: Option<(Option<String>, String, i32)> = sqlx::query_as(
-        "SELECT product_id, CAST(unit_price AS CHAR), quantity
+    let item: Option<(Option<String>, String, i32, bool, String, bool)> = sqlx::query_as(
+        "SELECT product_id, CAST(unit_price AS CHAR), quantity,
+                tax_enabled, CAST(tax_rate AS CHAR), price_includes_tax
          FROM order_items
          WHERE id = ? AND order_id = ?
          FOR UPDATE",
@@ -497,7 +595,7 @@ pub async fn update_order_item(
     .await
     .map_err(AppError::internal_db)?;
 
-    let (product_id, unit_price_str, old_qty) =
+    let (product_id, unit_price_str, old_qty, tax_enabled, tax_rate_str, price_includes_tax) =
         item.ok_or_else(|| AppError::NotFound("Order item not found".to_string()))?;
 
     let diff = request.quantity - old_qty;
@@ -533,15 +631,31 @@ pub async fn update_order_item(
     }
 
     let unit_cents = parse_cents(&unit_price_str)?;
-    let new_line_total = format_cents(unit_cents * request.quantity as i64);
+    let tax_rate = tax_rate_str.parse::<f64>().unwrap_or(0.0);
+    let tax_res = crate::services::tax::calculate_line_tax(
+        unit_cents,
+        request.quantity,
+        tax_enabled,
+        tax_rate,
+        price_includes_tax,
+    );
+    let new_subtotal = format_cents(tax_res.subtotal_cents);
+    let new_tax_amount = format_cents(tax_res.tax_cents);
+    let new_line_total = format_cents(tax_res.total_cents);
 
-    sqlx::query("UPDATE order_items SET quantity = ?, line_total = ? WHERE id = ?")
-        .bind(request.quantity)
-        .bind(&new_line_total)
-        .bind(item_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(AppError::internal_db)?;
+    sqlx::query(
+        "UPDATE order_items
+         SET quantity = ?, subtotal = ?, tax_amount = ?, line_total = ?
+         WHERE id = ?",
+    )
+    .bind(request.quantity)
+    .bind(&new_subtotal)
+    .bind(&new_tax_amount)
+    .bind(&new_line_total)
+    .bind(item_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal_db)?;
 
     recalculate_order_total(&mut tx, order_id).await?;
 
@@ -647,20 +761,31 @@ async fn recalculate_order_total(
     tx: &mut sqlx::Transaction<'_, MySql>,
     order_id: &str,
 ) -> Result<(), AppError> {
-    let (sum_str,): (String,) = sqlx::query_as(
-        "SELECT CAST(COALESCE(SUM(line_total), 0) AS CHAR) FROM order_items WHERE order_id = ?",
+    let (subtotal_str, tax_str, sum_str): (String, String, String) = sqlx::query_as(
+        "SELECT
+            CAST(COALESCE(SUM(subtotal), 0) AS CHAR),
+            CAST(COALESCE(SUM(tax_amount), 0) AS CHAR),
+            CAST(COALESCE(SUM(line_total), 0) AS CHAR)
+         FROM order_items
+         WHERE order_id = ?",
     )
     .bind(order_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(AppError::internal_db)?;
 
-    sqlx::query("UPDATE orders SET total_amount = ? WHERE id = ?")
-        .bind(&sum_str)
-        .bind(order_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(AppError::internal_db)?;
+    sqlx::query(
+        "UPDATE orders
+         SET subtotal_amount = ?, tax_amount = ?, total_amount = ?
+         WHERE id = ?",
+    )
+    .bind(&subtotal_str)
+    .bind(&tax_str)
+    .bind(&sum_str)
+    .bind(order_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(AppError::internal_db)?;
 
     Ok(())
 }
