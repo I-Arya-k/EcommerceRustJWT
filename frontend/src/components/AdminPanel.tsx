@@ -18,6 +18,7 @@ import { useAuthStore } from "../store/authStore";
 import { useOrderStore } from "../store/orderStore";
 import type { Product } from "../types";
 import { AdminOrdersTab } from "./AdminOrdersTab";
+import { AdminPromosTab } from "./AdminPromosTab";
 import { CheckIcon, CloseIcon, SearchIcon } from "./Icons";
 import { HeroBannersTab } from "./HeroBannersTab";
 
@@ -27,7 +28,7 @@ interface AdminPanelProps {
   onNotify: (message: string) => void;
 }
 
-export type AdminTab = "products" | "orders" | "banners" | "media";
+export type AdminTab = "products" | "orders" | "promos" | "banners" | "media";
 type ActiveFilter = "all" | "active" | "inactive";
 type AdminSort = "newest" | "oldest" | "price_asc" | "price_desc" | "name_asc" | "name_desc";
 
@@ -44,10 +45,15 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
   const queryClient = useQueryClient();
   const currentUser = useAuthStore((s) => s.currentUser);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
-  const allOrders = useOrderStore((s) => s.allOrders);
-  const pendingOrdersCount = allOrders.filter(
+  const adminOrders = useOrderStore((s) => s.adminOrders);
+  const fetchAdminOrders = useOrderStore((s) => s.fetchAdminOrders);
+  const pendingOrdersCount = adminOrders.filter(
     (o) => (o.status ?? "pending") === "pending",
   ).length;
+
+  useEffect(() => {
+    void fetchAdminOrders({ page: 1, limit: 10 });
+  }, [fetchAdminOrders]);
 
   const [tab, setTab] = useState<AdminTab>(initialTab);
 
@@ -604,6 +610,19 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "promos"}
+          onClick={() => setTab("promos")}
+          className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
+            tab === "promos"
+              ? "border-[#0072bc] text-[#0072bc]"
+              : "border-transparent text-[#5b6b80] hover:text-[#12233a]"
+          }`}
+        >
+          Promo Codes
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "banners"}
           onClick={() => setTab("banners")}
           className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
@@ -967,6 +986,8 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
         </section>
       ) : tab === "orders" ? (
         <AdminOrdersTab onNotify={onNotify} />
+      ) : tab === "promos" ? (
+        <AdminPromosTab onNotify={onNotify} />
       ) : tab === "banners" ? (
         <HeroBannersTab
           products={adminProducts}

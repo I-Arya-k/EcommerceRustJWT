@@ -1,291 +1,210 @@
 import { create } from "zustand";
-import type { CartItem, DeliveryLocation, OrderStatus, PurchaseOrder } from "../types";
-import { computeOrderDates } from "../utils/orderFulfillment";
-import { restoreStockPurchase } from "./stockStore";
+import type { PaginationMeta } from "../api/admin";
+import {
+  cancelOrderApi,
+  createOrderApi,
+  deleteAdminOrderItemApi,
+  fetchAdminOrderDetailApi,
+  fetchAdminOrdersApi,
+  fetchOrderDetailApi,
+  fetchOrdersApi,
+  updateAdminOrderItemApi,
+  updateAdminOrderStatusApi,
+  type AdminOrderListQuery,
+  type OrderListQuery,
+} from "../api/orders";
+import { getAccessToken, getRefreshToken } from "../api/tokens";
+import type { OrderStatus, PurchaseOrder } from "../types";
 
-const ORDERS_KEY_PREFIX = "urbanmarket_orders_v1:";
-const ALL_ORDERS_KEY = "urbanmarket_all_orders_v1";
-
-function storageKeyFor(email: string | null): string | null {
-  return email ? `${ORDERS_KEY_PREFIX}${email.toLowerCase()}` : null;
-}
-
-function readOrders(email: string | null): PurchaseOrder[] {
-  const key = storageKeyFor(email);
-  if (!key) return [];
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as PurchaseOrder[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeOrders(email: string | null, orders: PurchaseOrder[]): void {
-  const key = storageKeyFor(email);
-  if (!key) return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(orders));
-  } catch {
-    // Ignore storage quota errors in restricted environments.
-  }
-}
-
-export function readAllOrders(): PurchaseOrder[] {
-  try {
-    const byId = new Map<string, PurchaseOrder>();
-
-    const allRaw = window.localStorage.getItem(ALL_ORDERS_KEY);
-    if (allRaw) {
-      const parsed = JSON.parse(allRaw) as unknown;
-      if (Array.isArray(parsed)) {
-        for (const item of parsed as PurchaseOrder[]) {
-          if (item && item.id) byId.set(item.id, item);
-        }
-      }
-    }
-
-    // Also include any orders stored under per-user keys not yet in ALL_ORDERS_KEY.
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const key = window.localStorage.key(i);
-      if (!key || !key.startsWith(ORDERS_KEY_PREFIX)) continue;
-      const raw = window.localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) continue;
-      for (const item of parsed as PurchaseOrder[]) {
-        if (item && item.id && !byId.has(item.id)) {
-          byId.set(item.id, item);
-        }
-      }
-    }
-
-    return Array.from(byId.values()).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
-  } catch {
-    return [];
-  }
-}
-
-function writeAllOrders(orders: PurchaseOrder[]): void {
-  try {
-    window.localStorage.setItem(ALL_ORDERS_KEY, JSON.stringify(orders));
-  } catch {
-    // Ignore storage quota errors.
-  }
-}
-
-function updateStoredOrder(
-  orderId: string,
-  updater: (order: PurchaseOrder) => PurchaseOrder,
-): { updated: PurchaseOrder | null; allOrders: PurchaseOrder[] } {
-  const all = readAllOrders();
-  let updatedOrder: PurchaseOrder | null = null;
-  const nextAll = all.map((o) => {
-    if (o.id !== orderId) return o;
-    updatedOrder = updater(o);
-    return updatedOrder;
-  });
-
-  if (!updatedOrder) {
-    return { updated: null, allOrders: all };
-  }
-
-  writeAllOrders(nextAll);
-
-  const userEmail = (updatedOrder as PurchaseOrder).userEmail;
-  const userOrders = readOrders(userEmail);
-  const hasUserEntry = userOrders.some((o) => o.id === orderId);
-  const nextUserOrders = hasUserEntry
-    ? userOrders.map((o) => (o.id === orderId ? (updatedOrder as PurchaseOrder) : o))
-    : [updatedOrder as PurchaseOrder, ...userOrders];
-  writeOrders(userEmail, nextUserOrders);
-
-  return { updated: updatedOrder, allOrders: nextAll };
-}
+const EMPTY_PAGINATION: PaginationMeta = {
+  page: 1,
+  limit: 20,
+  total: 0,
+  total_pages: 0,
+};
 
 interface OrderState {
   orders: PurchaseOrder[];
-  allOrders: PurchaseOrder[];
+  ordersPagination: PaginationMeta;
+  ordersLoading: boolean;
+  ordersError: string | null;
+
+  adminOrders: PurchaseOrder[];
+  adminPagination: PaginationMeta;
+  adminLoading: boolean;
+  adminError: string | null;
+
+  orderDetails: Record<string, PurchaseOrder>;
   ownerEmail: string | null;
-  syncForUser: (email: string | null) => void;
-  refreshAllOrders: () => void;
-  recordOrder: (input: {
-    id: string;
-    cartName: string;
-    items: CartItem[];
-    subtotal: number;
-    shipping: number;
-    deliveryLocation?: DeliveryLocation;
-    userEmail: string;
-  }) => PurchaseOrder;
-  acceptOrder: (orderId: string) => PurchaseOrder | null;
-  rejectOrder: (orderId: string, reason?: string) => PurchaseOrder | null;
-  advanceOrderStep: (orderId: string) => PurchaseOrder | null;
-  updateOrderShipDate: (orderId: string, shipDateIso: string) => PurchaseOrder | null;
-  clearOrders: () => void;
+
+  syncForUser: (email: string | null) => Promise<void>;
+  fetchMyOrders: (query?: OrderListQuery) => Promise<void>;
+  fetchMyOrderDetail: (orderId: string) => Promise<PurchaseOrder>;
+  placeOrder: (input: { shipping_address: string; notes?: string }) => Promise<PurchaseOrder>;
+  cancelMyOrder: (orderId: string) => Promise<PurchaseOrder>;
+
+  fetchAdminOrders: (query?: AdminOrderListQuery) => Promise<void>;
+  fetchAdminOrderDetail: (orderId: string) => Promise<PurchaseOrder>;
+  updateAdminOrderStatus: (
+    orderId: string,
+    status: OrderStatus,
+    note?: string,
+  ) => Promise<PurchaseOrder>;
+  updateAdminOrderItemQty: (
+    orderId: string,
+    itemId: string | number,
+    quantity: number,
+  ) => Promise<PurchaseOrder>;
+  removeAdminOrderItem: (orderId: string, itemId: string | number) => Promise<PurchaseOrder>;
+}
+
+function hasSession(): boolean {
+  return Boolean(getAccessToken() || getRefreshToken());
 }
 
 export const useOrderStore = create<OrderState>((set, get) => ({
   orders: [],
-  allOrders: readAllOrders(),
+  ordersPagination: EMPTY_PAGINATION,
+  ordersLoading: false,
+  ordersError: null,
+
+  adminOrders: [],
+  adminPagination: EMPTY_PAGINATION,
+  adminLoading: false,
+  adminError: null,
+
+  orderDetails: {},
   ownerEmail: null,
 
-  syncForUser: (email) => {
-    const allOrders = readAllOrders();
+  syncForUser: async (email) => {
     if (!email) {
-      set({ orders: [], allOrders, ownerEmail: null });
+      set({
+        orders: [],
+        ordersPagination: EMPTY_PAGINATION,
+        ordersError: null,
+        adminOrders: [],
+        adminPagination: EMPTY_PAGINATION,
+        adminError: null,
+        orderDetails: {},
+        ownerEmail: null,
+      });
       return;
     }
+
     const cleanEmail = email.toLowerCase();
-    // Sync user's orders with latest statuses from global ledger
-    const allById = new Map(allOrders.map((o) => [o.id, o]));
-    const userOrders = readOrders(cleanEmail).map((o) => allById.get(o.id) ?? o);
-    set({
-      orders: userOrders,
-      allOrders,
-      ownerEmail: cleanEmail,
-    });
-  },
-
-  refreshAllOrders: () => {
-    const allOrders = readAllOrders();
-    const ownerEmail = get().ownerEmail;
-    const orders = ownerEmail
-      ? allOrders.filter((o) => o.userEmail.toLowerCase() === ownerEmail)
-      : get().orders;
-    set({ allOrders, orders });
-  },
-
-  recordOrder: ({
-    id,
-    cartName,
-    items,
-    subtotal,
-    shipping,
-    deliveryLocation,
-    userEmail,
-  }) => {
-    const cleanEmail = userEmail.toLowerCase();
-    const createdAt = new Date().toISOString();
-    const { shipDate } = computeOrderDates(createdAt, deliveryLocation?.distanceKm);
-    const order: PurchaseOrder = {
-      id,
-      cartName,
-      items: items.map((item) => ({ ...item })),
-      subtotal,
-      shipping,
-      total: subtotal + shipping,
-      createdAt,
-      status: "pending",
-      shipDate,
-      updatedAt: createdAt,
-      deliveryLocation,
-      userEmail: cleanEmail,
-    };
-
-    const existing = get().ownerEmail === cleanEmail ? get().orders : readOrders(cleanEmail);
-    const nextUser = [order, ...existing];
-    writeOrders(cleanEmail, nextUser);
-
-    const nextAll = [order, ...readAllOrders().filter((o) => o.id !== order.id)];
-    writeAllOrders(nextAll);
-
-    set({ orders: nextUser, allOrders: nextAll, ownerEmail: cleanEmail });
-    return order;
-  },
-
-  acceptOrder: (orderId) => {
-    const { updated, allOrders } = updateStoredOrder(orderId, (o) => ({
-      ...o,
-      status: "accepted",
-      rejectionReason: undefined,
-      updatedAt: new Date().toISOString(),
-    }));
-    if (!updated) return null;
-    const ownerEmail = get().ownerEmail;
-    set({
-      allOrders,
-      orders: ownerEmail ? readOrders(ownerEmail) : get().orders,
-    });
-    return updated;
-  },
-
-  rejectOrder: (orderId, reason) => {
-    const existing = readAllOrders().find((o) => o.id === orderId);
-    const wasAlreadyRejected = existing?.status === "rejected";
-
-    const { updated, allOrders } = updateStoredOrder(orderId, (o) => ({
-      ...o,
-      status: "rejected",
-      rejectionReason: reason?.trim() || "Order rejected by store admin",
-      updatedAt: new Date().toISOString(),
-    }));
-    if (!updated) return null;
-
-    if (!wasAlreadyRejected) {
-      restoreStockPurchase(updated.items);
+    set({ ownerEmail: cleanEmail });
+    if (hasSession()) {
+      await get().fetchMyOrders({ page: 1, limit: 20 });
     }
-
-    const ownerEmail = get().ownerEmail;
-    set({
-      allOrders,
-      orders: ownerEmail ? readOrders(ownerEmail) : get().orders,
-    });
-    return updated;
   },
 
-  advanceOrderStep: (orderId) => {
-    const { updated, allOrders } = updateStoredOrder(orderId, (o) => {
-      const current: OrderStatus = o.status ?? "pending";
-      const now = new Date().toISOString();
-      if (current === "pending") {
-        return { ...o, status: "accepted", updatedAt: now };
-      }
-      if (current === "accepted") {
-        return { ...o, status: "packaging", updatedAt: now };
-      }
-      if (current === "packaging") {
-        return {
-          ...o,
-          status: "shipped",
-          shippedAt: now,
-          shipDate: o.shipDate ?? now,
-          updatedAt: now,
-        };
-      }
-      return o;
-    });
-    if (!updated) return null;
-    const ownerEmail = get().ownerEmail;
-    set({
-      allOrders,
-      orders: ownerEmail ? readOrders(ownerEmail) : get().orders,
-    });
-    return updated;
+  fetchMyOrders: async (query = { page: 1, limit: 20 }) => {
+    if (!hasSession()) {
+      set({ orders: [], ordersPagination: EMPTY_PAGINATION, ordersLoading: false });
+      return;
+    }
+    set({ ordersLoading: true, ordersError: null });
+    try {
+      const res = await fetchOrdersApi(query);
+      set({
+        orders: res.orders,
+        ordersPagination: res.pagination,
+        ordersLoading: false,
+        ordersError: null,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not load your orders.";
+      set({ ordersLoading: false, ordersError: message });
+    }
   },
 
-  updateOrderShipDate: (orderId, shipDateIso) => {
-    const { updated, allOrders } = updateStoredOrder(orderId, (o) => ({
-      ...o,
-      shipDate: shipDateIso,
-      updatedAt: new Date().toISOString(),
+  fetchMyOrderDetail: async (orderId) => {
+    const detailed = await fetchOrderDetailApi(orderId);
+    set((state) => ({
+      orderDetails: { ...state.orderDetails, [orderId]: detailed },
+      orders: state.orders.map((o) => (o.id === orderId ? { ...o, ...detailed } : o)),
     }));
-    if (!updated) return null;
-    const ownerEmail = get().ownerEmail;
-    set({
-      allOrders,
-      orders: ownerEmail ? readOrders(ownerEmail) : get().orders,
-    });
+    return detailed;
+  },
+
+  placeOrder: async (input) => {
+    const created = await createOrderApi(input);
+    set((state) => ({
+      orders: [created, ...state.orders.filter((o) => o.id !== created.id)],
+      orderDetails: { ...state.orderDetails, [created.id]: created },
+    }));
+    return created;
+  },
+
+  cancelMyOrder: async (orderId) => {
+    const cancelled = await cancelOrderApi(orderId);
+    set((state) => ({
+      orders: state.orders.map((o) => (o.id === orderId ? cancelled : o)),
+      adminOrders: state.adminOrders.map((o) => (o.id === orderId ? cancelled : o)),
+      orderDetails: { ...state.orderDetails, [orderId]: cancelled },
+    }));
+    return cancelled;
+  },
+
+  fetchAdminOrders: async (query = { page: 1, limit: 20 }) => {
+    if (!hasSession()) {
+      set({ adminOrders: [], adminPagination: EMPTY_PAGINATION, adminLoading: false });
+      return;
+    }
+    set({ adminLoading: true, adminError: null });
+    try {
+      const res = await fetchAdminOrdersApi(query);
+      set({
+        adminOrders: res.orders,
+        adminPagination: res.pagination,
+        adminLoading: false,
+        adminError: null,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Could not load customer orders.";
+      set({ adminLoading: false, adminError: message });
+    }
+  },
+
+  fetchAdminOrderDetail: async (orderId) => {
+    const detailed = await fetchAdminOrderDetailApi(orderId);
+    set((state) => ({
+      orderDetails: { ...state.orderDetails, [orderId]: detailed },
+      adminOrders: state.adminOrders.map((o) =>
+        o.id === orderId ? { ...o, ...detailed } : o,
+      ),
+    }));
+    return detailed;
+  },
+
+  updateAdminOrderStatus: async (orderId, status, note) => {
+    const updated = await updateAdminOrderStatusApi(orderId, { status, note });
+    set((state) => ({
+      adminOrders: state.adminOrders.map((o) => (o.id === orderId ? updated : o)),
+      orders: state.orders.map((o) => (o.id === orderId ? updated : o)),
+      orderDetails: { ...state.orderDetails, [orderId]: updated },
+    }));
     return updated;
   },
 
-  clearOrders: () => {
-    const email = get().ownerEmail;
-    writeOrders(email, []);
-    set({ orders: [] });
+  updateAdminOrderItemQty: async (orderId, itemId, quantity) => {
+    const updated = await updateAdminOrderItemApi(orderId, itemId, quantity);
+    set((state) => ({
+      adminOrders: state.adminOrders.map((o) => (o.id === orderId ? updated : o)),
+      orders: state.orders.map((o) => (o.id === orderId ? updated : o)),
+      orderDetails: { ...state.orderDetails, [orderId]: updated },
+    }));
+    return updated;
+  },
+
+  removeAdminOrderItem: async (orderId, itemId) => {
+    const updated = await deleteAdminOrderItemApi(orderId, itemId);
+    set((state) => ({
+      adminOrders: state.adminOrders.map((o) => (o.id === orderId ? updated : o)),
+      orders: state.orders.map((o) => (o.id === orderId ? updated : o)),
+      orderDetails: { ...state.orderDetails, [orderId]: updated },
+    }));
+    return updated;
   },
 }));

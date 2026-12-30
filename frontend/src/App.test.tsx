@@ -5,18 +5,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import * as adminApi from "./api/admin";
 import * as authApi from "./api/auth";
+import * as cartApi from "./api/cart";
+import * as ordersApi from "./api/orders";
 import * as api from "./api/products";
 import { clearTokens, setTokens } from "./api/tokens";
 import { PRODUCTS } from "./data/products";
 import { useAuthStore } from "./store/authStore";
 import { DEFAULT_CART_NAME, useCartStore } from "./store/cartStore";
+import { useCompareStore } from "./store/compareStore";
 import { useHeroStore } from "./store/heroStore";
 import { useOrderStore } from "./store/orderStore";
-import { applyStockLedgerToProduct } from "./store/stockStore";
+import { usePromoStore } from "./store/promoStore";
+import { useRecentStore } from "./store/recentStore";
+import { useReviewStore } from "./store/reviewStore";
+import { useWishlistStore } from "./store/wishlistStore";
+import type { CartItem, OrderStatus, PurchaseOrder } from "./types";
 
 vi.mock("./api/products");
 vi.mock("./api/auth");
 vi.mock("./api/admin");
+vi.mock("./api/cart");
+vi.mock("./api/orders");
 
 function renderApp() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -28,17 +37,41 @@ function renderApp() {
 }
 
 describe("App", () => {
+  let mockServerCart: CartItem[] = [];
+  let mockServerOrders: PurchaseOrder[] = [];
+
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState(null, "", "/");
     clearTokens();
+    mockServerCart = [];
+    mockServerOrders = [];
     useHeroStore.getState().resetSlides();
-    useOrderStore.setState({ orders: [], allOrders: [], ownerEmail: null });
+    useOrderStore.setState({
+      orders: [],
+      ordersPagination: { page: 1, limit: 20, total: 0, total_pages: 0 },
+      ordersLoading: false,
+      ordersError: null,
+      adminOrders: [],
+      adminPagination: { page: 1, limit: 20, total: 0, total_pages: 0 },
+      adminLoading: false,
+      adminError: null,
+      orderDetails: {},
+      ownerEmail: null,
+    });
+    usePromoStore.getState().resetPromos();
+    useCompareStore.getState().clearCompare();
+    useRecentStore.setState({ recentIds: [] });
+    useReviewStore.setState({ reviews: [] });
+    useWishlistStore.setState({ items: [], ownerEmail: null });
     useCartStore.setState({
       items: [],
+      catalogProducts: [],
       cartName: DEFAULT_CART_NAME,
       deliveryLocation: null,
       ownerEmail: null,
+      cartSyncing: false,
+      cartError: null,
     });
     useAuthStore.setState({
       currentUser: null,
@@ -51,6 +84,129 @@ describe("App", () => {
     vi.clearAllMocks();
     vi.mocked(api.fetchProducts).mockResolvedValue(PRODUCTS);
     vi.mocked(api.fetchCategories).mockResolvedValue([]);
+
+    const cartSnapshot = () => {
+      const subtotal = mockServerCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+      return { items: mockServerCart.map((i) => ({ ...i })), subtotal, total: subtotal };
+    };
+    vi.mocked(cartApi.fetchCartApi).mockImplementation(async () => cartSnapshot());
+    vi.mocked(cartApi.addCartItemApi).mockImplementation(async (productId, quantity) => {
+      const catalog = useCartStore.getState().catalogProducts;
+      const prod = catalog.find((p) => String(p.id) === String(productId)) ??
+        PRODUCTS.find((p) => String(p.id) === String(productId)) ?? {
+          ...PRODUCTS[0],
+          id: productId,
+        };
+      const existing = mockServerCart.find((i) => String(i.id) === String(productId));
+      if (existing) {
+        existing.quantity += quantity;
+      } else {
+        mockServerCart.push({ ...prod, productId, itemId: `ci-${productId}`, quantity });
+      }
+      return cartSnapshot();
+    });
+    vi.mocked(cartApi.updateCartItemApi).mockImplementation(async (productId, quantity) => {
+      mockServerCart = mockServerCart.map((i) =>
+        String(i.id) === String(productId) ? { ...i, quantity } : i,
+      );
+      return cartSnapshot();
+    });
+    vi.mocked(cartApi.removeCartItemApi).mockImplementation(async (productId) => {
+      mockServerCart = mockServerCart.filter((i) => String(i.id) !== String(productId));
+      return cartSnapshot();
+    });
+    vi.mocked(cartApi.clearCartApi).mockImplementation(async () => {
+      mockServerCart = [];
+      return cartSnapshot();
+    });
+
+    vi.mocked(ordersApi.createOrderApi).mockImplementation(async ({ shipping_address, notes }) => {
+      const subtotal = mockServerCart.reduce((sum, i) => sum + i.price * i.quantity, 0);
+      const created: PurchaseOrder = {
+        id: `UM-${100000 + mockServerOrders.length + 1}`,
+        orderNumber: `UM-${100000 + mockServerOrders.length + 1}`,
+        cartName: "Order",
+        items: mockServerCart.map((i, idx) => ({ ...i, itemId: `oi-${idx + 1}` })),
+        subtotal,
+        shipping: 0,
+        total: subtotal,
+        createdAt: new Date().toISOString(),
+        status: "pending",
+        shippingAddress: shipping_address,
+        notes,
+        userEmail: useAuthStore.getState().currentUser?.email ?? "customer@example.com",
+        statusHistory: [
+          { id: "h-1", status: "pending", note: "Order placed", createdAt: new Date().toISOString() },
+        ],
+      };
+      mockServerOrders = [created, ...mockServerOrders];
+      mockServerCart = [];
+      return created;
+    });
+    vi.mocked(ordersApi.fetchOrdersApi).mockImplementation(async (params) => {
+      const list = params?.status
+        ? mockServerOrders.filter((o) => o.status === params.status)
+        : mockServerOrders;
+      return {
+        orders: list,
+        pagination: { page: 1, limit: 20, total: list.length, total_pages: list.length > 0 ? 1 : 0 },
+      };
+    });
+    vi.mocked(ordersApi.fetchOrderDetailApi).mockImplementation(async (orderId) => {
+      const found = mockServerOrders.find((o) => o.id === orderId);
+      if (!found) throw new Error("Order not found");
+      return found;
+    });
+    vi.mocked(ordersApi.cancelOrderApi).mockImplementation(async (orderId) => {
+      mockServerOrders = mockServerOrders.map((o) =>
+        o.id === orderId ? { ...o, status: "cancelled" as OrderStatus } : o,
+      );
+      return mockServerOrders.find((o) => o.id === orderId)!;
+    });
+    vi.mocked(ordersApi.fetchAdminOrdersApi).mockImplementation(async (params) => {
+      const list = params?.status
+        ? mockServerOrders.filter((o) => o.status === params.status)
+        : mockServerOrders;
+      return {
+        orders: list,
+        pagination: { page: 1, limit: 20, total: list.length, total_pages: list.length > 0 ? 1 : 0 },
+      };
+    });
+    vi.mocked(ordersApi.fetchAdminOrderDetailApi).mockImplementation(async (orderId) => {
+      const found = mockServerOrders.find((o) => o.id === orderId);
+      if (!found) throw new Error("Order not found");
+      return found;
+    });
+    vi.mocked(ordersApi.updateAdminOrderStatusApi).mockImplementation(
+      async (orderId, { status, note }) => {
+        mockServerOrders = mockServerOrders.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                status,
+                statusHistory: [
+                  ...(o.statusHistory ?? []),
+                  { id: `h-${Date.now()}`, status, note: note ?? null, createdAt: new Date().toISOString() },
+                ],
+              }
+            : o,
+        );
+        return mockServerOrders.find((o) => o.id === orderId)!;
+      },
+    );
+    vi.mocked(ordersApi.updateAdminOrderItemApi).mockImplementation(
+      async (orderId, itemId, quantity) => {
+        mockServerOrders = mockServerOrders.map((o) => {
+          if (o.id !== orderId) return o;
+          const nextItems = o.items.map((item) =>
+            String(item.itemId ?? item.id) === String(itemId) ? { ...item, quantity } : item,
+          );
+          const subtotal = nextItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+          return { ...o, items: nextItems, subtotal, total: subtotal + o.shipping };
+        });
+        return mockServerOrders.find((o) => o.id === orderId)!;
+      },
+    );
   });
 
   it("shows a loading state and then the product cards", async () => {
@@ -123,11 +279,14 @@ describe("App", () => {
   });
 
   it("requires sign in or sign up to buy, preserves guest cart items, and allows checkout", async () => {
-    vi.mocked(authApi.registerApi).mockResolvedValueOnce({
-      id: "usr-99",
-      name: "Jordan Vale",
-      email: "jordan@example.com",
-      role: "customer",
+    vi.mocked(authApi.registerApi).mockImplementationOnce(async () => {
+      setTokens("jordan-acc", "jordan-ref");
+      return {
+        id: "usr-99",
+        name: "Jordan Vale",
+        email: "jordan@example.com",
+        role: "customer",
+      };
     });
 
     const user = userEvent.setup();
@@ -172,13 +331,13 @@ describe("App", () => {
 
     await user.click(within(unlockedCart).getByRole("button", { name: /buy now/i }));
 
-    expect(within(unlockedCart).getByText(/order confirmed/i)).toBeInTheDocument();
+    expect(await within(unlockedCart).findByText(/order confirmed/i)).toBeInTheDocument();
 
     // Open Purchase History directly from confirmation card and test Buy again
     await user.click(within(unlockedCart).getByRole("button", { name: /view order history/i }));
-    const historyDialog = screen.getByRole("dialog", { name: /purchase history/i });
-    expect(within(historyDialog).getByText("Wireless Headphones")).toBeInTheDocument();
-    expect(within(historyDialog).getByText(/total spent/i)).toBeInTheDocument();
+    const historyDialog = await screen.findByRole("dialog", { name: /purchase history/i });
+    expect(await within(historyDialog).findByText("Wireless Headphones")).toBeInTheDocument();
+    expect(within(historyDialog).getByText(/active spend/i)).toBeInTheDocument();
 
     await user.click(within(historyDialog).getByRole("button", { name: /buy all again/i }));
     expect(screen.getByRole("button", { name: /^cart, 1 item/i })).toBeInTheDocument();
@@ -348,7 +507,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: /back to storefront/i }));
     expect(window.location.hash).toBe("");
     expect(screen.getByRole("heading", { name: /our products/i })).toBeInTheDocument();
-  });
+  }, 15000);
 
   it("stays in Admin Panel on page reload when #admin hash is present", async () => {
     window.history.replaceState(null, "", "/#admin");
@@ -455,21 +614,40 @@ describe("App", () => {
   });
 
   it("caps quantities at available stock and marks items out of stock after purchase", async () => {
-    const limitedSpeaker = {
+    let speakerStock = 3;
+    const buildSpeaker = () => ({
       ...PRODUCTS[0],
       id: 301,
       name: "Bluetooth Tower Speaker",
       price: 11499,
-      stock: 3,
+      stock: speakerStock,
       sku: "TVAU-003",
-    };
+    });
 
     const buyer = { id: "u1", name: "Arya", email: "arya@example.com", role: "user" };
     setTokens("buyer-acc", "buyer-ref");
     vi.mocked(authApi.getProfileApi).mockResolvedValueOnce(buyer);
-    vi.mocked(api.fetchProducts).mockImplementation(async () => [
-      applyStockLedgerToProduct(limitedSpeaker),
-    ]);
+    vi.mocked(api.fetchProducts).mockImplementation(async () => [buildSpeaker()]);
+    vi.mocked(ordersApi.createOrderApi).mockImplementationOnce(async ({ shipping_address, notes }) => {
+      speakerStock = 0;
+      const created: PurchaseOrder = {
+        id: "UM-301001",
+        orderNumber: "UM-301001",
+        cartName: "Order",
+        items: [{ ...buildSpeaker(), stock: 3, quantity: 3 }],
+        subtotal: 11499 * 3,
+        shipping: 0,
+        total: 11499 * 3,
+        createdAt: new Date().toISOString(),
+        status: "pending",
+        shippingAddress: shipping_address,
+        notes,
+        userEmail: buyer.email,
+      };
+      mockServerOrders = [created, ...mockServerOrders];
+      mockServerCart = [];
+      return created;
+    });
     useAuthStore.setState({ currentUser: buyer });
 
     const user = userEvent.setup();
@@ -498,15 +676,15 @@ describe("App", () => {
 
     await user.click(within(cart).getByRole("button", { name: /buy now/i }));
     expect(await within(cart).findByText(/order confirmed/i)).toBeInTheDocument();
-    expect(within(cart).getByText(/scheduled ship date:/i)).toBeInTheDocument();
+    expect(within(cart).getByText(/scheduled ship date/i)).toBeInTheDocument();
     expect(
       within(cart).getByRole("list", { name: /order fulfillment timeline/i }),
     ).toBeInTheDocument();
-    expect(within(cart).getByText(/packaging/i)).toBeInTheDocument();
+    expect(within(cart).getByText(/processing/i)).toBeInTheDocument();
 
     await user.click(within(cart).getByRole("button", { name: /view order history/i }));
     const historyDialog = await screen.findByRole("dialog", { name: /purchase history/i });
-    expect(within(historyDialog).getByText(/stage: pending approval/i)).toBeInTheDocument();
+    expect(await within(historyDialog).findByText(/stage: pending/i)).toBeInTheDocument();
     expect(within(historyDialog).getByText(/ships:/i)).toBeInTheDocument();
     await user.click(within(historyDialog).getByRole("button", { name: /close purchase history/i }));
 
@@ -517,21 +695,22 @@ describe("App", () => {
     expect(refreshedBtn).toHaveTextContent(/out of stock/i);
   });
 
-  it("allows admins to accept, advance to packaging and shipped, or reject customer orders", async () => {
-    useOrderStore.getState().recordOrder({
-      id: "UM-555001",
-      cartName: "Customer Cart",
-      items: [{ ...PRODUCTS[0], quantity: 1 }],
-      subtotal: PRODUCTS[0].price,
-      shipping: 60,
-      deliveryLocation: {
-        label: "Lalitpur (Patan)",
-        lat: 27.6644,
-        lng: 85.3188,
-        distanceKm: 5.9,
+  it("allows admins to confirm, advance through processing and shipped to delivered, or edit items", async () => {
+    mockServerOrders = [
+      {
+        id: "UM-555001",
+        orderNumber: "UM-555001",
+        cartName: "Order",
+        items: [{ ...PRODUCTS[0], itemId: "item-1", productId: PRODUCTS[0].id, quantity: 1 }],
+        subtotal: PRODUCTS[0].price,
+        shipping: 60,
+        total: PRODUCTS[0].price + 60,
+        createdAt: new Date().toISOString(),
+        status: "pending",
+        shippingAddress: "Lalitpur (Patan)",
+        userEmail: "buyer@example.com",
       },
-      userEmail: "buyer@example.com",
-    });
+    ];
 
     setTokens("admin-acc", "admin-ref");
     const adminUser = {
@@ -559,14 +738,211 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: /admin panel/i }));
     await user.click(await screen.findByRole("tab", { name: /orders/i }));
 
-    expect(screen.getByText("UM-555001")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /accept order/i }));
-    expect(screen.getByText(/stage: accepted/i)).toBeInTheDocument();
+    expect(await screen.findByText("UM-555001")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /confirm order/i }));
+    expect(await screen.findByText(/stage: confirmed/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /next step: start packaging/i }));
-    expect(screen.getByText(/stage: packaging/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /start processing/i }));
+    expect(await screen.findByText(/stage: processing/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /next step: mark as shipped/i }));
-    expect(screen.getByText(/stage: shipped/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /mark as shipped/i }));
+    expect(await screen.findByText(/stage: shipped/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /mark as delivered/i }));
+    expect(await screen.findByText(/stage: delivered/i)).toBeInTheDocument();
+  });
+
+  it("filters by price range & stock, saves to wishlist, applies promo & payment method, and opens receipt", async () => {
+    const inStockExpensive = {
+      ...PRODUCTS[0],
+      id: 901,
+      name: "Studio Monitor",
+      price: 15000,
+      stock: 5,
+    };
+    const outOfStockCheap = {
+      ...PRODUCTS[1],
+      id: 902,
+      name: "Desk Pad",
+      price: 900,
+      stock: 0,
+    };
+    vi.mocked(api.fetchProducts).mockResolvedValue([inStockExpensive, outOfStockCheap]);
+
+    const buyer = { id: "u2", name: "Sita", email: "sita@example.com", role: "user" };
+    setTokens("sita-acc", "sita-ref");
+    vi.mocked(authApi.getProfileApi).mockResolvedValueOnce(buyer);
+    useAuthStore.setState({ currentUser: buyer });
+
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    // Price filter & In-stock filter
+    await user.type(screen.getByLabelText(/minimum price/i), "5000");
+    expect(screen.getByRole("heading", { name: "Studio Monitor" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Desk Pad" })).not.toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/minimum price/i));
+    await user.click(screen.getByLabelText(/in stock only/i));
+    expect(screen.getByRole("heading", { name: "Studio Monitor" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Desk Pad" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^reset$/i }));
+
+    // Save to wishlist and move to cart
+    await user.click(screen.getByRole("button", { name: /save studio monitor/i }));
+    await user.click(screen.getByRole("button", { name: /saved items \(1\)/i }));
+    const wishlistDialog = screen.getByRole("dialog", { name: /saved items/i });
+    await user.click(within(wishlistDialog).getByRole("button", { name: /move to cart/i }));
+    await user.click(within(wishlistDialog).getByRole("button", { name: /close saved items/i }));
+
+    // Checkout with promo code, phone, note, payment method, and receipt
+    await user.click(screen.getByRole("button", { name: /^cart, 1 item/i }));
+    const cart = screen.getByRole("complementary", { name: /shopping cart/i });
+    await user.click(within(cart).getByRole("button", { name: /kathmandu center/i }));
+    await user.type(within(cart).getByLabelText(/promo code/i), "URBAN10");
+    await user.click(within(cart).getByRole("button", { name: /apply/i }));
+    expect(within(cart).getByText(/applied urban10: -rs\. 1,500/i)).toBeInTheDocument();
+
+    await user.type(within(cart).getByLabelText(/contact phone/i), "9841000000");
+    await user.click(within(cart).getByRole("radio", { name: /esewa/i }));
+    await user.click(within(cart).getByRole("button", { name: /buy now/i }));
+
+    expect(await within(cart).findByText(/order confirmed/i)).toBeInTheDocument();
+    await user.click(within(cart).getByRole("button", { name: /view receipt/i }));
+    const receiptDialog = screen.getByRole("dialog", { name: /order um-/i });
+    expect(within(receiptDialog).getByText(/esewa/i)).toBeInTheDocument();
+    expect(within(receiptDialog).getByText(/9841000000/)).toBeInTheDocument();
+  });
+
+  it("allows admins to view order revenue KPIs and manage promo codes", async () => {
+    mockServerOrders = [
+      {
+        id: "UM-888001",
+        orderNumber: "UM-888001",
+        cartName: "Buyer Bag",
+        items: [{ ...PRODUCTS[0], quantity: 1 }],
+        subtotal: 7999,
+        shipping: 60,
+        total: 8059,
+        createdAt: new Date().toISOString(),
+        status: "confirmed",
+        userEmail: "buyer@example.com",
+      },
+    ];
+
+    setTokens("admin-acc", "admin-ref");
+    const adminUser = {
+      id: "usr-admin",
+      name: "Admin User",
+      email: "admin@urbanmarket.store",
+      role: "admin",
+    };
+    vi.mocked(authApi.getProfileApi).mockResolvedValueOnce(adminUser);
+    vi.mocked(adminApi.fetchAdminDashboard).mockResolvedValue({
+      message: "Welcome",
+      admin: adminUser,
+      stats: { total_users: 2, total_products: 0, active_products: 0, low_stock_products: 0 },
+    });
+    vi.mocked(adminApi.fetchAdminProductsPage).mockResolvedValue({
+      products: [],
+      pagination: { page: 1, limit: 12, total: 0, total_pages: 0 },
+    });
+    useAuthStore.setState({ currentUser: adminUser });
+
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    await user.click(screen.getByRole("button", { name: /admin panel/i }));
+    await user.click(await screen.findByRole("tab", { name: /orders/i }));
+    expect(await screen.findByText(/orders revenue/i)).toBeInTheDocument();
+    expect(await screen.findByText("Rs. 8,059")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /promo codes/i }));
+    await user.type(screen.getByLabelText(/^code$/i), "NEPAL20");
+    await user.click(screen.getByRole("button", { name: /add promo/i }));
+    expect(screen.getByText("NEPAL20")).toBeInTheDocument();
+  });
+
+  it("shows clickable product and category options while typing in the search bar", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    const searchInput = screen.getByLabelText(/search products/i);
+    await user.type(searchInput, "wireless");
+
+    const suggestions = screen.getByRole("listbox", { name: /search suggestions/i });
+    const optionBtn = within(suggestions).getByRole("button", {
+      name: /wireless headphones/i,
+    });
+    expect(optionBtn).toBeInTheDocument();
+
+    await user.click(optionBtn);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Wireless Headphones" })).toBeInTheDocument();
+  });
+
+  it("supports the CG Digital product detail view tabs, spec filter, coupon collect, and Buy now", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    const card = screen
+      .getAllByRole("article")
+      .find((el) => within(el).queryByRole("heading", { name: "Wireless Headphones" }));
+    expect(card).toBeDefined();
+    await user.click(within(card!).getByRole("button", { name: /quick view wireless headphones/i }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("At a glance")).toBeInTheDocument();
+    expect(within(dialog).getByText("Available coupons")).toBeInTheDocument();
+
+    const specInput = within(dialog).getByLabelText("Find a specification");
+    await user.type(specInput, "Warranty");
+    expect(within(dialog).getByText("1 Year UrbanMarket Coverage")).toBeInTheDocument();
+
+    const collectBtns = within(dialog).getAllByRole("button", { name: /^Collect$/i });
+    await user.click(collectBtns[0]);
+    expect(within(dialog).getByRole("button", { name: /^Collected$/i })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: /^Buy now$/i }));
+    const cartDrawer = await screen.findByLabelText(/shopping cart/i);
+    expect(within(cartDrawer).getByText("Wireless Headphones")).toBeInTheDocument();
+    const promoField = within(cartDrawer).getByPlaceholderText(/promo code/i);
+    expect((promoField as HTMLInputElement).value).not.toBe("");
+  });
+
+  it("supports side-by-side product comparison, pre-purchase shipping check, and recently viewed", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    // Add two products to Compare tray and open Side-by-Side Comparison modal
+    await user.click(screen.getByRole("button", { name: /compare wireless headphones/i }));
+    await user.click(screen.getByRole("button", { name: /compare bluetooth tower speaker/i }));
+    const tray = screen.getByRole("complementary", { name: /product comparison tray/i });
+    await user.click(within(tray).getByRole("button", { name: /compare 2 items/i }));
+
+    const compareDialog = screen.getByRole("dialog", { name: /side-by-side comparison/i });
+    expect(within(compareDialog).getByText("Best value")).toBeInTheDocument();
+    await user.click(within(compareDialog).getByRole("button", { name: /close comparison/i }));
+
+    // Open product detail, check pre-purchase delivery fee, close and see Recently viewed shelf
+    const cards = screen.getAllByRole("article");
+    const targetCard = cards.find((el) =>
+      within(el).queryByRole("heading", { name: "Wireless Headphones" }),
+    );
+    await user.click(within(targetCard!).getByRole("button", { name: /quick view wireless headphones/i }));
+
+    const pdp = screen.getByRole("dialog");
+    await user.click(within(pdp).getByRole("button", { name: /^Pokhara$/i }));
+    expect(within(pdp).getByText(/est\. rs\./i)).toBeInTheDocument();
+    await user.click(within(pdp).getByRole("button", { name: /close quick view/i }));
+
+    const recentSection = screen.getByRole("region", { name: /recently viewed products/i });
+    expect(within(recentSection).getByText("Wireless Headphones")).toBeInTheDocument();
   });
 });

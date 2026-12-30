@@ -1,10 +1,10 @@
 import type { Product } from "../types";
-import { applyStockLedgerToProduct, clearStockDeduction } from "../store/stockStore";
 import { API_BASE_URL, apiFetch } from "./client";
 
 interface BackendProduct {
   id: number | string;
   name: string;
+  brand?: string | null;
   description?: string | null;
   price: number | string;
   original_price?: number | string | null;
@@ -19,6 +19,7 @@ interface BackendProduct {
   review_count?: number | null;
   colorway?: string | null;
   specs?: string[] | null;
+  created_at?: string | null;
 }
 
 export interface ProductQueryParams {
@@ -79,9 +80,10 @@ export function normalizeProduct(raw: BackendProduct): Product {
   const numericStock =
     raw.stock !== undefined && raw.stock !== null ? Number(raw.stock) : undefined;
 
-  return applyStockLedgerToProduct({
+  return {
     id: raw.id,
     name: raw.name,
+    brand: raw.brand ?? undefined,
     description: raw.description ?? "",
     price: Number.isFinite(numericPrice) ? numericPrice : 0,
     originalPrice:
@@ -99,7 +101,8 @@ export function normalizeProduct(raw: BackendProduct): Product {
     reviewCount: raw.review_count ?? undefined,
     colorway: raw.colorway ?? undefined,
     specs: raw.specs ?? undefined,
-  });
+    createdAt: raw.created_at ?? undefined,
+  };
 }
 
 function extractProductList(payload: unknown): BackendProduct[] {
@@ -239,10 +242,6 @@ export async function updateAdminProduct(
         }),
       });
 
-  if (input.stock !== undefined) {
-    clearStockDeduction(id);
-  }
-
   return normalizeProduct(extractSingleProduct(payload));
 }
 
@@ -251,5 +250,4 @@ export async function deleteAdminProduct(id: number | string): Promise<void> {
     method: "DELETE",
     auth: true,
   });
-  clearStockDeduction(id);
 }

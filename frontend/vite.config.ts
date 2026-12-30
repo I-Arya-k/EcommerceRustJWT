@@ -8,6 +8,8 @@ const proxyRoutes = {
   "/auth": { target: backendTarget, changeOrigin: true },
   "/products": { target: backendTarget, changeOrigin: true },
   "/uploads": { target: backendTarget, changeOrigin: true },
+  "/cart": { target: backendTarget, changeOrigin: true },
+  "/orders": { target: backendTarget, changeOrigin: true },
   "/admin": { target: backendTarget, changeOrigin: true },
   "/health": { target: backendTarget, changeOrigin: true },
 };

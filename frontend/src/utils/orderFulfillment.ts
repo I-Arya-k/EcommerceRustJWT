@@ -2,9 +2,10 @@ import type { OrderStatus, PurchaseOrder } from "../types";
 
 export type FulfillmentStageKey =
   | "placed"
-  | "accepted"
-  | "packaging"
-  | "shipped";
+  | "confirmed"
+  | "processing"
+  | "shipped"
+  | "delivered";
 
 export type FulfillmentStageStatus =
   | "completed"
@@ -70,6 +71,15 @@ export function computeOrderDates(createdAtIso: string, distanceKm?: number) {
   };
 }
 
+export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
+  pending: "Pending",
+  confirmed: "Confirmed",
+  processing: "Processing",
+  shipped: "Shipped",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+};
+
 export function getOrderFulfillmentSchedule(
   order: Pick<
     PurchaseOrder,
@@ -86,12 +96,12 @@ export function getOrderFulfillmentSchedule(
   const shipDateFormatted = formatShortDate(shipDateIso);
   const placedDateFormatted = formatShortDate(created);
 
-  if (status === "rejected") {
+  if (status === "cancelled") {
     return {
       status,
       shipDateIso,
       shipDateFormatted,
-      currentStageLabel: "Rejected",
+      currentStageLabel: "Cancelled",
       stages: [
         {
           key: "placed",
@@ -101,15 +111,15 @@ export function getOrderFulfillmentSchedule(
           status: "completed",
         },
         {
-          key: "accepted",
-          label: "Rejected",
-          detail: order.rejectionReason?.trim() || "Order declined by store admin",
+          key: "confirmed",
+          label: "Cancelled",
+          detail: order.rejectionReason?.trim() || "Order cancelled and stock restored",
           dateText: placedDateFormatted,
           status: "rejected",
         },
         {
-          key: "packaging",
-          label: "Packaging",
+          key: "processing",
+          label: "Processing",
           detail: "Cancelled",
           dateText: "N/A",
           status: "upcoming",
@@ -121,46 +131,57 @@ export function getOrderFulfillmentSchedule(
           dateText: "N/A",
           status: "upcoming",
         },
+        {
+          key: "delivered",
+          label: "Delivered",
+          detail: "Cancelled",
+          dateText: "N/A",
+          status: "upcoming",
+        },
       ],
     };
   }
 
-  const isAccepted =
-    status === "accepted" || status === "packaging" || status === "shipped";
-  const isPackagingDone = status === "shipped";
-  const isShipped = status === "shipped";
+  const isConfirmed =
+    status === "confirmed" ||
+    status === "processing" ||
+    status === "shipped" ||
+    status === "delivered";
+  const isProcessingDone = status === "shipped" || status === "delivered";
+  const isShipped = status === "shipped" || status === "delivered";
+  const isDelivered = status === "delivered";
 
   const stages: FulfillmentStage[] = [
     {
       key: "placed",
       label: "Order Placed",
-      detail: "Order registered and stock reserved",
+      detail: "Order registered and inventory reserved",
       dateText: placedDateFormatted,
       status: "completed",
     },
     {
-      key: "accepted",
-      label: isAccepted ? "Accepted" : "Pending Approval",
-      detail: isAccepted
-        ? "Approved by UrbanMarket admin"
-        : "Waiting for admin to accept or reject",
-      dateText: isAccepted ? placedDateFormatted : "Awaiting review",
-      status: isAccepted ? "completed" : "current",
+      key: "confirmed",
+      label: isConfirmed ? "Confirmed" : "Pending",
+      detail: isConfirmed
+        ? "Confirmed by store"
+        : "Waiting for order confirmation",
+      dateText: isConfirmed ? placedDateFormatted : "Awaiting review",
+      status: isConfirmed ? "completed" : "current",
     },
     {
-      key: "packaging",
-      label: "Packaging",
-      detail: isPackagingDone
+      key: "processing",
+      label: "Processing",
+      detail: isProcessingDone
         ? "Packed and quality checked"
-        : status === "packaging"
-          ? "Items are being packed now"
-          : isAccepted
-            ? "Queued as next step for packaging"
-            : "Starts after admin acceptance",
-      dateText: status === "packaging" || isPackagingDone ? placedDateFormatted : "Upcoming",
-      status: isPackagingDone
+        : status === "processing"
+          ? "Items are currently being packed"
+          : isConfirmed
+            ? "Queued for packing"
+            : "Starts after confirmation",
+      dateText: status === "processing" || isProcessingDone ? placedDateFormatted : "Upcoming",
+      status: isProcessingDone
         ? "completed"
-        : status === "accepted" || status === "packaging"
+        : status === "confirmed" || status === "processing"
           ? "current"
           : "upcoming",
     },
@@ -169,25 +190,28 @@ export function getOrderFulfillmentSchedule(
       label: "Shipped",
       detail: isShipped
         ? `Dispatched on ${shipDateFormatted}`
-        : `Scheduled ship date: ${shipDateFormatted}`,
+        : `Estimated dispatch: ${shipDateFormatted}`,
       dateText: shipDateFormatted,
       status: isShipped ? "completed" : "upcoming",
     },
+    {
+      key: "delivered",
+      label: "Delivered",
+      detail: isDelivered
+        ? "Delivered to shipping address"
+        : isShipped
+          ? "Out for final delivery"
+          : "Delivered after shipment",
+      dateText: isDelivered ? "Completed" : "Upcoming",
+      status: isDelivered ? "completed" : status === "shipped" ? "current" : "upcoming",
+    },
   ];
-
-  const currentLabelMap: Record<OrderStatus, string> = {
-    pending: "Pending Approval",
-    accepted: "Accepted",
-    packaging: "Packaging",
-    shipped: "Shipped",
-    rejected: "Rejected",
-  };
 
   return {
     status,
     shipDateIso,
     shipDateFormatted,
-    currentStageLabel: currentLabelMap[status],
+    currentStageLabel: ORDER_STATUS_LABELS[status],
     stages,
   };
 }

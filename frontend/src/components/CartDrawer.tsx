@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import { updateAdminProduct } from "../api/products";
+import { useQueryClient } from "@tanstack/react-query";
 import { formatPrice } from "../format";
 import { useAuthStore } from "../store/authStore";
 import { getMaxCartQuantity, selectTotal, useCartStore } from "../store/cartStore";
 import { useOrderStore } from "../store/orderStore";
-import { recordStockPurchase } from "../store/stockStore";
-import type { Product, PurchaseOrder } from "../types";
+import { usePromoStore } from "../store/promoStore";
+import type { PaymentMethod, Product, PurchaseOrder } from "../types";
 import { calculateShippingFee } from "../utils/shippingDistance";
 import { DeliveryLocationPicker } from "./DeliveryLocationPicker";
-import { CartIcon, CheckIcon, CloseIcon, ShieldIcon } from "./Icons";
+import { CartIcon, CheckIcon, CloseIcon, PrinterIcon, ShieldIcon } from "./Icons";
 import { OrderFulfillmentTracker } from "./OrderFulfillmentTracker";
+import { OrderReceiptModal } from "./OrderReceiptModal";
 import { EmptyState } from "./States";
+
+const PAYMENT_METHODS: PaymentMethod[] = [
+  "Cash on Delivery",
+  "eSewa",
+  "Khalti",
+  "Fonepay QR",
+];
 
 const iconBtn =
   "flex h-7 w-7 items-center justify-center rounded-full border border-[#c9d8e8] bg-white text-sm font-semibold text-[#12233a] transition hover:border-[#12233a] hover:bg-[#ffffff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#12233a] disabled:cursor-not-allowed disabled:opacity-40";
@@ -42,14 +50,30 @@ export function CartDrawer({
     removeItem,
     clear,
   } = useCartStore();
-  const recordOrder = useOrderStore((s) => s.recordOrder);
+  const queryClient = useQueryClient();
+  const placeOrder = useOrderStore((s) => s.placeOrder);
+  const validatePromo = usePromoStore((s) => s.validatePromo);
+  const collectedCode = usePromoStore((s) => s.collectedCode);
   const total = useCartStore(selectTotal);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [placedOrder, setPlacedOrder] = useState<PurchaseOrder | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<PurchaseOrder | null>(null);
   const [stockError, setStockError] = useState<string | null>(null);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(cartName);
+  const [promoInput, setPromoInput] = useState(collectedCode ?? "");
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [contactPhone, setContactPhone] = useState("");
+  const [deliveryNote, setDeliveryNote] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("Cash on Delivery");
+
+  useEffect(() => {
+    if (collectedCode && !appliedPromoCode) {
+      setPromoInput(collectedCode);
+    }
+  }, [collectedCode, appliedPromoCode]);
 
   useEffect(() => {
     setDraftName(cartName);
@@ -58,16 +82,33 @@ export function CartDrawer({
   useEffect(() => {
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !receiptOrder) onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, receiptOrder]);
 
   const shippingCost =
     items.length === 0 || !deliveryLocation
       ? 0
       : calculateShippingFee(deliveryLocation.distanceKm);
+
+  const promoCheck = appliedPromoCode ? validatePromo(appliedPromoCode, total) : null;
+  const discountAmount = promoCheck?.ok ? promoCheck.discount : 0;
+  const payableTotal = Math.max(0, total - discountAmount) + shippingCost;
+
+  const handleApplyPromo = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = validatePromo(promoInput, total);
+    if (!res.ok || !res.promo) {
+      setPromoError(res.error ?? "Invalid promo code.");
+      setAppliedPromoCode(null);
+      return;
+    }
+    setPromoError(null);
+    setAppliedPromoCode(res.promo.code);
+    setPromoInput(res.promo.code);
+  };
 
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,6 +128,12 @@ export function CartDrawer({
 
     if (!deliveryLocation) {
       setStockError("Please point your delivery location on the map before buying.");
+      return;
+    }
+
+    const cleanPhone = contactPhone.trim();
+    if (cleanPhone && !/^[+]?[\d\s-]{7,15}$/.test(cleanPhone)) {
+      setStockError("Please enter a valid contact phone number (7 to 15 digits).");
       return;
     }
 
@@ -121,33 +168,53 @@ export function CartDrawer({
     setPlacingOrder(true);
 
     try {
-      recordStockPurchase(itemsWithLatestStock);
+      const shippingAddress = `${deliveryLocation.label} (${deliveryLocation.distanceKm} km from hub)${
+        cleanPhone ? `, Tel: ${cleanPhone}` : ""
+      }`;
+      const noteParts = [
+        `Payment: ${paymentMethod}`,
+        `Est. distance shipping: ${formatPrice(shippingCost)}`,
+        discountAmount > 0 && appliedPromoCode
+          ? `Promo ${appliedPromoCode}: -${formatPrice(discountAmount)}`
+          : null,
+        deliveryNote.trim() || null,
+      ].filter(Boolean);
 
-      if (currentUser.role === "admin") {
-        await Promise.allSettled(
-          itemsWithLatestStock
-            .filter((item) => Number.isFinite(getMaxCartQuantity(item)))
-            .map((item) =>
-              updateAdminProduct(item.id, {
-                stock: Math.max(0, getMaxCartQuantity(item) - item.quantity),
-              }),
-            ),
-        );
-      }
-
-      const orderNumber = `UM-${Math.floor(100000 + Math.random() * 900000)}`;
-      const createdOrder = recordOrder({
-        id: orderNumber,
-        cartName,
-        items,
-        subtotal: total,
-        shipping: shippingCost,
-        deliveryLocation,
-        userEmail: currentUser.email,
+      const backendOrder = await placeOrder({
+        shipping_address: shippingAddress,
+        notes: noteParts.join(" | "),
       });
-      setPlacedOrder(createdOrder);
-      clear();
+
+      const hydratedOrder: PurchaseOrder = {
+        ...backendOrder,
+        cartName,
+        items: backendOrder.items.length > 0 ? backendOrder.items : itemsWithLatestStock,
+        subtotal: backendOrder.subtotal > 0 ? backendOrder.subtotal : total,
+        ...(discountAmount > 0 ? { discount: discountAmount, promoCode: appliedPromoCode ?? undefined } : {}),
+        shipping: backendOrder.shipping > 0 ? backendOrder.shipping : shippingCost,
+        total: backendOrder.total > 0 ? backendOrder.total : payableTotal,
+        deliveryLocation,
+        contactPhone: cleanPhone || undefined,
+        deliveryNote: deliveryNote.trim() || undefined,
+        paymentMethod,
+        userEmail: backendOrder.userEmail || currentUser.email,
+      };
+
+      setPlacedOrder(hydratedOrder);
+      setAppliedPromoCode(null);
+      setPromoInput("");
+      setPromoError(null);
+      clear({ skipRemote: true });
+      void queryClient.invalidateQueries({ queryKey: ["products"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-products"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
       onOrderCompleted?.();
+    } catch (err) {
+      setStockError(
+        err instanceof Error
+          ? err.message
+          : "Unable to place order. Please review your cart and try again.",
+      );
     } finally {
       setPlacingOrder(false);
     }
@@ -263,6 +330,14 @@ export function CartDrawer({
               <OrderFulfillmentTracker order={placedOrder} variant="detailed" />
 
               <div className="mt-5 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReceiptOrder(placedOrder)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#c9d8e8] bg-white px-4 py-2.5 text-xs font-semibold text-[#12233a] transition hover:border-[#0072bc]"
+                >
+                  <PrinterIcon className="h-3.5 w-3.5" />
+                  <span>View Receipt</span>
+                </button>
                 {onViewHistory && (
                   <button
                     type="button"
@@ -364,7 +439,7 @@ export function CartDrawer({
           )}
 
           {!placedOrder && items.length > 0 && (
-            <div className="mt-4">
+            <div className="mt-4 space-y-3">
               <DeliveryLocationPicker
                 value={deliveryLocation}
                 onChange={(loc) => {
@@ -374,12 +449,124 @@ export function CartDrawer({
                   }
                 }}
               />
+
+              {/* Promo Code Box */}
+              <div className="rounded-xl border border-[#d5dfea] bg-[#f9fbfd] p-3">
+                <form onSubmit={handleApplyPromo} className="flex items-center gap-2">
+                  <label htmlFor="cart-promo-input" className="sr-only">
+                    Promo code
+                  </label>
+                  <input
+                    id="cart-promo-input"
+                    type="text"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value)}
+                    placeholder="Promo code (e.g. URBAN10)"
+                    className="min-w-0 flex-1 rounded-lg border border-[#c9d8e8] bg-white px-2.5 py-1.5 text-xs font-semibold uppercase text-[#12233a] placeholder:normal-case placeholder:font-normal focus:border-[#0072bc] focus:outline-none"
+                  />
+                  {appliedPromoCode ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppliedPromoCode(null);
+                        setPromoInput("");
+                        setPromoError(null);
+                      }}
+                      className="rounded-lg border border-[#c9d8e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#5b6b80] hover:text-[#b42318]"
+                    >
+                      Remove
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#12233a] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0072bc]"
+                    >
+                      Apply
+                    </button>
+                  )}
+                </form>
+                {promoError && (
+                  <p className="mt-1.5 text-[11px] font-medium text-[#b42318]">{promoError}</p>
+                )}
+                {discountAmount > 0 && promoCheck?.promo && (
+                  <p className="mt-1.5 text-[11px] font-semibold text-[#1a7f45]">
+                    Applied {promoCheck.promo.code}: -{formatPrice(discountAmount)} ({promoCheck.promo.description})
+                  </p>
+                )}
+              </div>
+
+              {/* Contact Phone, Delivery Note & Payment Method */}
+              <div className="space-y-2.5 rounded-xl border border-[#d5dfea] bg-[#f9fbfd] p-3">
+                <p className="text-xs font-bold text-[#12233a]">
+                  Delivery Contact &amp; Payment
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="checkout-phone" className="sr-only">
+                      Contact phone number
+                    </label>
+                    <input
+                      id="checkout-phone"
+                      type="tel"
+                      value={contactPhone}
+                      onChange={(e) => setContactPhone(e.target.value)}
+                      placeholder="Phone (e.g. 9841000000)"
+                      className="w-full rounded-lg border border-[#c9d8e8] bg-white px-2.5 py-1.5 text-xs text-[#12233a] focus:border-[#0072bc] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="checkout-note" className="sr-only">
+                      Landmark or delivery note
+                    </label>
+                    <input
+                      id="checkout-note"
+                      type="text"
+                      value={deliveryNote}
+                      onChange={(e) => setDeliveryNote(e.target.value)}
+                      placeholder="Landmark / gate note"
+                      className="w-full rounded-lg border border-[#c9d8e8] bg-white px-2.5 py-1.5 text-xs text-[#12233a] focus:border-[#0072bc] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Payment method">
+                  {PAYMENT_METHODS.map((method) => {
+                    const active = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setPaymentMethod(method)}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                          active
+                            ? "border-[#0072bc] bg-[#0072bc] text-white"
+                            : "border-[#c9d8e8] bg-white text-[#33465f] hover:border-[#0072bc]"
+                        }`}
+                      >
+                        {method}
+                      </button>
+                    );
+                  })}
+                </div>
+                {paymentMethod !== "Cash on Delivery" && (
+                  <p className="rounded-lg border border-[#cfe0f2] bg-[#eef6fc] px-2.5 py-1.5 text-[11px] font-medium text-[#0b4f99]">
+                    Pay with {paymentMethod} (Merchant ID: URBANMARKET-NP) upon order approval.
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>
 
         <div className="border-t border-[#e3e9f0] bg-white px-5 py-4">
           <div className="space-y-1.5 text-sm">
+            {discountAmount > 0 && (
+              <p className="flex justify-between font-semibold text-[#1a7f45]">
+                <span>Promo ({appliedPromoCode})</span>
+                <span>-{formatPrice(discountAmount)}</span>
+              </p>
+            )}
             <p className="flex justify-between text-[#5b6b80]">
               <span>Distance Shipping</span>
               <span>
@@ -417,32 +604,37 @@ export function CartDrawer({
                 type="button"
                 disabled={placingOrder}
                 onClick={() => void handleBuyClick()}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#0072bc] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#0072bc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#12233a] disabled:opacity-60"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#123C70] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#0E315C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70] disabled:opacity-60"
               >
                 <CartIcon className="h-4 w-4 shrink-0" />
                 <span>
                   {currentUser
-                    ? `Buy now · ${formatPrice(total + shippingCost)}`
-                    : `Sign in to buy · ${formatPrice(total + shippingCost)}`}
+                    ? `Buy now · ${formatPrice(payableTotal)}`
+                    : `Sign in to buy · ${formatPrice(payableTotal)}`}
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={clear}
-                className="w-full rounded-full border border-[#c9d8e8] px-4 py-2 text-xs font-semibold text-[#33465f] transition hover:border-[#12233a] hover:text-[#12233a] focus-visible:outline-2 focus-visible:outline-[#12233a]"
+                onClick={() => clear()}
+                className="w-full rounded-lg border border-[#E5E9F0] px-4 py-2 text-xs font-semibold text-[#687386] transition hover:border-[#123C70] hover:text-[#202B3C] focus-visible:outline-2 focus-visible:outline-[#123C70]"
               >
                 Clear cart
               </button>
             </div>
           )}
 
-          <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-[#66768c]">
-            <ShieldIcon className="h-3.5 w-3.5 text-[#215C44]" />
-            <span>30-day returns &amp; 2-year hardware warranty included</span>
+              <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-[#687386]">
+            <ShieldIcon className="h-3.5 w-3.5 text-[#16865B]" />
+            <span>UrbanMarket warranty &amp; distance tracking included</span>
           </p>
         </div>
       </aside>
+
+      <OrderReceiptModal
+        order={receiptOrder}
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }

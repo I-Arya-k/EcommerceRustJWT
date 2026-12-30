@@ -13,7 +13,7 @@ export function OrderFulfillmentTracker({
   variant = "detailed",
 }: OrderFulfillmentTrackerProps) {
   const schedule = getOrderFulfillmentSchedule(order);
-  const isRejected = schedule.status === "rejected";
+  const isRejected = schedule.status === "cancelled";
 
   if (variant === "compact") {
     return (
@@ -28,7 +28,7 @@ export function OrderFulfillmentTracker({
               className={`h-2 w-2 rounded-full ${
                 isRejected
                   ? "bg-[#b42318]"
-                  : schedule.status === "shipped"
+                  : schedule.status === "shipped" || schedule.status === "delivered"
                     ? "bg-[#215C44]"
                     : "bg-[#0072bc]"
               }`}
@@ -37,17 +37,21 @@ export function OrderFulfillmentTracker({
           </span>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#4f5f75]">
-            {order.deliveryLocation && (
-              <span>
-                Pin:{" "}
+            {(order.shippingAddress || order.deliveryLocation) && (
+              <span className="max-w-[260px] truncate">
+                Ship to:{" "}
                 <strong className="font-semibold text-[#12233a]">
-                  {order.deliveryLocation.label} ({order.deliveryLocation.distanceKm} km)
+                  {order.deliveryLocation
+                    ? `${order.deliveryLocation.label} (${order.deliveryLocation.distanceKm} km)`
+                    : order.shippingAddress}
                 </strong>
               </span>
             )}
             {!isRejected && (
               <span>
-                {schedule.status === "shipped" ? "Shipped:" : "Ships:"}{" "}
+                {schedule.status === "shipped" || schedule.status === "delivered"
+                  ? "Shipped:"
+                  : "Ships:"}{" "}
                 <strong className="font-semibold text-[#215C44]">
                   {schedule.shipDateFormatted}
                 </strong>
@@ -62,7 +66,7 @@ export function OrderFulfillmentTracker({
           </p>
         )}
 
-        <ol className="mt-2.5 grid grid-cols-4 gap-2" aria-label="Order fulfillment steps">
+        <ol className="mt-2.5 grid grid-cols-5 gap-1.5" aria-label="Order fulfillment steps">
           {schedule.stages.map((stage) => {
             const isCompleted = stage.status === "completed";
             const isCurrent = stage.status === "current";

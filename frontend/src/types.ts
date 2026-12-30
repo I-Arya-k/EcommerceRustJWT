@@ -1,6 +1,7 @@
 export interface Product {
   id: number | string;
   name: string;
+  brand?: string;
   description: string;
   longDescription?: string;
   price: number;
@@ -16,18 +17,36 @@ export interface Product {
   reviewCount?: number;
   colorway?: string;
   specs?: string[];
+  createdAt?: string;
 }
 
 export interface CartItem extends Product {
   quantity: number;
+  itemId?: number | string;
+  productId?: number | string;
 }
 
 export type OrderStatus =
   | "pending"
-  | "accepted"
-  | "packaging"
+  | "confirmed"
+  | "processing"
   | "shipped"
-  | "rejected";
+  | "delivered"
+  | "cancelled";
+
+export interface OrderStatusHistoryEntry {
+  id?: string;
+  status: OrderStatus;
+  note?: string | null;
+  changedBy?: string | null;
+  createdAt: string;
+}
+
+export type PaymentMethod =
+  | "Cash on Delivery"
+  | "eSewa"
+  | "Khalti"
+  | "Fonepay QR";
 
 export interface DeliveryLocation {
   label: string;
@@ -36,11 +55,40 @@ export interface DeliveryLocation {
   distanceKm: number;
 }
 
+export interface SavedAddress {
+  id: string;
+  tag: string;
+  location: DeliveryLocation;
+}
+
+export interface PromoCode {
+  code: string;
+  discountType: "percent" | "fixed";
+  value: number;
+  minSubtotal: number;
+  description: string;
+  isActive: boolean;
+}
+
+export interface ProductReview {
+  id: string;
+  productId: number | string;
+  userName: string;
+  userEmail: string;
+  rating: number;
+  comment: string;
+  verifiedBuyer: boolean;
+  createdAt: string;
+}
+
 export interface PurchaseOrder {
   id: string;
+  orderNumber?: string;
   cartName: string;
   items: CartItem[];
   subtotal: number;
+  discount?: number;
+  promoCode?: string;
   shipping: number;
   total: number;
   createdAt: string;
@@ -49,8 +97,16 @@ export interface PurchaseOrder {
   shipDate?: string;
   shippedAt?: string;
   updatedAt?: string;
+  shippingAddress?: string;
+  notes?: string;
   deliveryLocation?: DeliveryLocation;
+  contactPhone?: string;
+  deliveryNote?: string;
+  paymentMethod?: PaymentMethod;
+  userId?: string;
+  userName?: string;
   userEmail: string;
+  statusHistory?: OrderStatusHistoryEntry[];
 }
 
 export interface User {
@@ -78,4 +134,4 @@ export interface HeroSlide {
   featuredProductName?: string;
 }
 
-export type SortOption = "featured" | "price-asc" | "price-desc" | "rating";
+export type SortOption = "featured" | "price-asc" | "price-desc" | "newest" | "rating";

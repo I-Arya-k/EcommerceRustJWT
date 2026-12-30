@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeOrderDates, getOrderFulfillmentSchedule } from "./orderFulfillment";
 
 describe("orderFulfillment", () => {
-  it("starts in Pending Approval with 4 stages (Order Placed, Pending Approval, Packaging, Shipped)", () => {
+  it("starts in Pending with 5 stages matching the backend status workflow", () => {
     const createdAt = "2026-12-25T10:00:00.000Z";
     const { shipDate } = computeOrderDates(createdAt, 4.5);
 
@@ -20,32 +20,34 @@ describe("orderFulfillment", () => {
       },
     });
 
-    expect(schedule.currentStageLabel).toBe("Pending Approval");
+    expect(schedule.currentStageLabel).toBe("Pending");
     expect(schedule.stages.map((s) => `${s.label}:${s.status}`)).toEqual([
       "Order Placed:completed",
-      "Pending Approval:current",
-      "Packaging:upcoming",
+      "Pending:current",
+      "Processing:upcoming",
       "Shipped:upcoming",
+      "Delivered:upcoming",
     ]);
   });
 
-  it("transitions cleanly through Accepted, Packaging, Shipped, and Rejected", () => {
+  it("transitions cleanly through Confirmed, Processing, Shipped, Delivered, and Cancelled", () => {
     const createdAt = "2026-12-25T10:00:00.000Z";
     const { shipDate } = computeOrderDates(createdAt, 145);
 
     expect(new Date(shipDate).toISOString()).toBe("2026-12-27T10:00:00.000Z");
 
-    const accepted = getOrderFulfillmentSchedule({
+    const confirmed = getOrderFulfillmentSchedule({
       createdAt,
-      status: "accepted",
+      status: "confirmed",
       shipDate,
     });
-    expect(accepted.currentStageLabel).toBe("Accepted");
-    expect(accepted.stages.map((s) => `${s.label}:${s.status}`)).toEqual([
+    expect(confirmed.currentStageLabel).toBe("Confirmed");
+    expect(confirmed.stages.map((s) => `${s.label}:${s.status}`)).toEqual([
       "Order Placed:completed",
-      "Accepted:completed",
-      "Packaging:current",
+      "Confirmed:completed",
+      "Processing:current",
       "Shipped:upcoming",
+      "Delivered:upcoming",
     ]);
 
     const shipped = getOrderFulfillmentSchedule({
@@ -55,16 +57,25 @@ describe("orderFulfillment", () => {
       shippedAt: "2026-12-27T12:00:00.000Z",
     });
     expect(shipped.currentStageLabel).toBe("Shipped");
-    expect(shipped.stages.every((s) => s.status === "completed")).toBe(true);
+    expect(shipped.stages[3].status).toBe("completed");
+    expect(shipped.stages[4].status).toBe("current");
 
-    const rejected = getOrderFulfillmentSchedule({
+    const delivered = getOrderFulfillmentSchedule({
       createdAt,
-      status: "rejected",
+      status: "delivered",
+      shipDate,
+    });
+    expect(delivered.currentStageLabel).toBe("Delivered");
+    expect(delivered.stages.every((s) => s.status === "completed")).toBe(true);
+
+    const cancelled = getOrderFulfillmentSchedule({
+      createdAt,
+      status: "cancelled",
       rejectionReason: "Out of delivery area",
       shipDate,
     });
-    expect(rejected.currentStageLabel).toBe("Rejected");
-    expect(rejected.stages[1].status).toBe("rejected");
-    expect(rejected.stages[1].detail).toBe("Out of delivery area");
+    expect(cancelled.currentStageLabel).toBe("Cancelled");
+    expect(cancelled.stages[1].status).toBe("rejected");
+    expect(cancelled.stages[1].detail).toBe("Out of delivery area");
   });
 });

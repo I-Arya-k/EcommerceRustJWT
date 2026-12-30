@@ -5,6 +5,7 @@ import { clearTokens, getAccessToken, getRefreshToken } from "../api/tokens";
 import type { User } from "../types";
 import { useCartStore } from "./cartStore";
 import { useOrderStore } from "./orderStore";
+import { useWishlistStore } from "./wishlistStore";
 
 export type AuthMode = "signin" | "signup";
 
@@ -65,8 +66,7 @@ interface AuthState {
 const initialSession =
   getAccessToken() || getRefreshToken() ? readJson<User | null>(SESSION_KEY, null) : null;
 if (initialSession?.email) {
-  useCartStore.getState().syncForUser(initialSession.email);
-  useOrderStore.getState().syncForUser(initialSession.email);
+  useWishlistStore.getState().syncForUser(initialSession.email);
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -107,6 +107,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         writeJson(SESSION_KEY, null);
         useCartStore.getState().syncForUser(null);
         useOrderStore.getState().syncForUser(null);
+        useWishlistStore.getState().syncForUser(null);
         set({ currentUser: null });
       }
       return;
@@ -116,14 +117,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const user = await getProfileApi();
       writeJson(SESSION_KEY, user);
-      useCartStore.getState().syncForUser(user.email);
-      useOrderStore.getState().syncForUser(user.email);
+      await useCartStore.getState().syncForUser(user.email);
+      void useOrderStore.getState().syncForUser(user.email);
+      useWishlistStore.getState().syncForUser(user.email);
       set({ currentUser: user, isHydrating: false });
     } catch {
       clearTokens();
       writeJson(SESSION_KEY, null);
-      useCartStore.getState().syncForUser(null);
-      useOrderStore.getState().syncForUser(null);
+      void useCartStore.getState().syncForUser(null);
+      void useOrderStore.getState().syncForUser(null);
+      useWishlistStore.getState().syncForUser(null);
       set({ currentUser: null, isHydrating: false });
     }
   },
@@ -148,8 +151,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const user = await registerApi({ name: cleanName, email: cleanEmail, password });
       writeJson(SESSION_KEY, user);
-      useCartStore.getState().syncForUser(user.email);
-      useOrderStore.getState().syncForUser(user.email);
+      await useCartStore.getState().syncForUser(user.email);
+      void useOrderStore.getState().syncForUser(user.email);
+      useWishlistStore.getState().syncForUser(user.email);
       set({
         currentUser: user,
         modalOpen: false,
@@ -174,8 +178,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const user = await loginApi({ email: cleanEmail, password });
       writeJson(SESSION_KEY, user);
-      useCartStore.getState().syncForUser(user.email);
-      useOrderStore.getState().syncForUser(user.email);
+      await useCartStore.getState().syncForUser(user.email);
+      void useOrderStore.getState().syncForUser(user.email);
+      useWishlistStore.getState().syncForUser(user.email);
       set({
         currentUser: user,
         modalOpen: false,
@@ -194,6 +199,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     writeJson(SESSION_KEY, null);
     useCartStore.getState().syncForUser(null);
     useOrderStore.getState().syncForUser(null);
+    useWishlistStore.getState().syncForUser(null);
     set({
       currentUser: null,
       modalOpen: false,
