@@ -1,14 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatPrice } from "../format";
-import { useAuthStore } from "../store/authStore";
 import { getMaxCartQuantity, useCartStore } from "../store/cartStore";
 import { useCompareStore } from "../store/compareStore";
-import { useOrderStore } from "../store/orderStore";
-import { usePromoStore } from "../store/promoStore";
 import { useRecentStore } from "../store/recentStore";
-import { useReviewStore } from "../store/reviewStore";
-import { useWishlistStore } from "../store/wishlistStore";
 import type { Product } from "../types";
+import { splitSpecLine } from "../utils/productDetails";
 import {
   MAP_PRESET_LOCATIONS,
   buildDeliveryLocation,
@@ -19,7 +15,6 @@ import {
   CartIcon,
   CheckIcon,
   CloseIcon,
-  HeartIcon,
   MapPinIcon,
   SearchIcon,
   ShieldIcon,
@@ -34,7 +29,6 @@ interface QuickViewModalProps {
   onSelectCategory?: (category: string) => void;
   onAddToCart: (product: Product, quantity: number) => void;
   onBuyNow?: (product: Product, quantity: number) => void;
-  onToggleWishlist?: (product: Product) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -47,8 +41,7 @@ const QUICK_DELIVERY_PRESETS = MAP_PRESET_LOCATIONS.filter((loc) =>
   ["ktm-center", "lalitpur", "bhaktapur", "pokhara"].includes(loc.id),
 );
 
-type DetailTab = "overview" | "specifications" | "warranty" | "reviews";
-type ReviewSort = "newest" | "highest" | "lowest";
+type DetailTab = "overview" | "specifications" | "warranty";
 
 const GALLERY_VIEWS = [
   { id: "front", label: "Main view", imgClass: "object-cover scale-100" },
@@ -57,65 +50,81 @@ const GALLERY_VIEWS = [
 ] as const;
 
 function buildProductSpecs(product: Product): SpecRow[] {
-  const rows: SpecRow[] = [
-    { label: "Category", value: product.category },
-    { label: "Brand", value: "UrbanMarket Nepal" },
-    { label: "SKU", value: product.sku ?? `UM-${product.id}` },
-    { label: "Price", value: formatPrice(product.price) },
-    {
-      label: "Availability",
-      value:
-        product.stock === undefined
-          ? "In stock"
-          : product.stock > 0
-            ? `${product.stock} units available`
-            : "Out of stock",
-    },
-  ];
+  const rows: SpecRow[] = [];
+
+  if (product.brand) {
+    rows.push({ label: "Brand", value: product.brand });
+  }
+  rows.push({ label: "Category", value: product.category });
+  if (product.sku) {
+    rows.push({ label: "SKU / Model", value: product.sku });
+  }
+  rows.push({
+    label: "Availability",
+    value:
+      product.stock === undefined
+        ? "In stock"
+        : product.stock > 0
+          ? `${product.stock} units available`
+          : "Out of stock",
+  });
 
   if (product.colorway) {
     rows.push({ label: "Colorway / Finish", value: product.colorway });
   }
 
-  (product.specs ?? []).forEach((entry, index) => {
-    const colonIdx = entry.indexOf(":");
-    if (colonIdx > 0 && colonIdx < 28) {
+  let featureIndex = 0;
+  (product.specs ?? []).forEach((entry) => {
+    const parsed = splitSpecLine(entry);
+    if (parsed.label === "Feature") {
+      featureIndex += 1;
       rows.push({
-        label: entry.slice(0, colonIdx).trim(),
-        value: entry.slice(colonIdx + 1).trim(),
+        label: `Key Spec ${featureIndex}`,
+        value: parsed.value,
       });
     } else {
-      rows.push({
-        label: `Key Spec ${index + 1}`,
-        value: entry.trim(),
-      });
+      rows.push(parsed);
     }
   });
 
-  rows.push({ label: "Warranty", value: "1 Year UrbanMarket Coverage" });
-  rows.push({ label: "Delivery", value: "Distance-based across Nepal" });
+  if (product.warranty) {
+    rows.push({ label: "Warranty", value: product.warranty });
+  }
+  if (product.deliveryInfo) {
+    rows.push({ label: "Delivery", value: product.deliveryInfo });
+  }
 
   return rows;
 }
 
+function buildAtAGlanceSpecs(product: Product): SpecRow[] {
+  const customSpecs = (product.specs ?? []).map((entry, idx) => {
+    const parsed = splitSpecLine(entry);
+    return parsed.label === "Feature"
+      ? { label: `Key Spec ${idx + 1}`, value: parsed.value }
+      : parsed;
+  });
+  return customSpecs.slice(0, 6);
+}
+
 function buildProductHighlights(product: Product): string[] {
+  if (product.highlights && product.highlights.length > 0) {
+    return product.highlights;
+  }
   const points: string[] = [];
   if (product.specs && product.specs.length > 0) {
     points.push(...product.specs);
   }
-  const copy = product.longDescription || product.description || "";
-  copy
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 10)
-    .forEach((sentence) => {
-      if (!points.some((p) => p.toLowerCase() === sentence.toLowerCase())) {
-        points.push(sentence);
-      }
-    });
-  if (points.length < 4) {
-    points.push("Genuine product inspected before dispatch from Kathmandu hub");
-    points.push("1 Year UrbanMarket warranty with local service support");
+  if (product.longDescription) {
+    product.longDescription
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 10)
+      .forEach((sentence) => {
+        if (!points.some((p) => p.toLowerCase() === sentence.toLowerCase())) {
+          points.push(sentence);
+        }
+      });
   }
   return points.slice(0, 8);
 }
@@ -128,7 +137,6 @@ export function QuickViewModal({
   onSelectCategory,
   onAddToCart,
   onBuyNow,
-  onToggleWishlist,
   onNotify,
 }: QuickViewModalProps) {
   const [quantity, setQuantity] = useState(1);
@@ -139,35 +147,20 @@ export function QuickViewModal({
   const [emiOpen, setEmiOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [specSearch, setSpecSearch] = useState("");
-  const [reviewSort, setReviewSort] = useState<ReviewSort>("newest");
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewComment, setReviewComment] = useState("");
 
   const closeRef = useRef<HTMLButtonElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const currentUser = useAuthStore((s) => s.currentUser);
-  const openAuthModal = useAuthStore((s) => s.openAuthModal);
   const inCart = useCartStore((s) =>
     product ? (s.items.find((i) => i.id === product.id)?.quantity ?? 0) : 0,
   );
   const deliveryLocation = useCartStore((s) => s.deliveryLocation);
   const setDeliveryLocation = useCartStore((s) => s.setDeliveryLocation);
-  const isSaved = useWishlistStore((s) =>
-    product ? s.items.some((i) => String(i.id) === String(product.id)) : false,
-  );
-  const toggleWishlist = useWishlistStore((s) => s.toggleItem);
   const isComparing = useCompareStore((s) =>
     product ? s.compareIds.includes(String(product.id)) : false,
   );
   const toggleCompare = useCompareStore((s) => s.toggleCompare);
   const recordView = useRecentStore((s) => s.recordView);
-  const orders = useOrderStore((s) => s.orders);
-  const allReviews = useReviewStore((s) => s.reviews);
-  const addReview = useReviewStore((s) => s.addReview);
-  const promos = usePromoStore((s) => s.promos);
-  const collectedCode = usePromoStore((s) => s.collectedCode);
-  const collectPromo = usePromoStore((s) => s.collectPromo);
 
   useEffect(() => {
     if (!product) return;
@@ -178,9 +171,6 @@ export function QuickViewModal({
     setEmiOpen(false);
     setActiveTab("overview");
     setSpecSearch("");
-    setReviewSort("newest");
-    setReviewRating(5);
-    setReviewComment("");
     recordView(product.id);
     scrollContainerRef.current?.scrollTo?.({ top: 0 });
     const id = requestAnimationFrame(() => closeRef.current?.focus());
@@ -201,31 +191,6 @@ export function QuickViewModal({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [product, lightboxOpen, onClose]);
-
-  const productReviews = useMemo(() => {
-    if (!product) return [];
-    const list = allReviews.filter((r) => String(r.productId) === String(product.id));
-    if (reviewSort === "highest") {
-      return [...list].sort((a, b) => b.rating - a.rating);
-    }
-    if (reviewSort === "lowest") {
-      return [...list].sort((a, b) => a.rating - b.rating);
-    }
-    return list;
-  }, [allReviews, product, reviewSort]);
-
-  const ratingBreakdown = useMemo(() => {
-    return [5, 4, 3, 2, 1].map((stars) => {
-      const count = productReviews.filter((r) => r.rating === stars).length;
-      const pct = productReviews.length > 0 ? Math.round((count / productReviews.length) * 100) : 0;
-      return { stars, count, pct };
-    });
-  }, [productReviews]);
-
-  const activePromos = useMemo(
-    () => promos.filter((p) => p.isActive).slice(0, 2),
-    [promos],
-  );
 
   const allSpecs = useMemo(() => {
     if (!product) return [];
@@ -248,14 +213,20 @@ export function QuickViewModal({
 
   const relatedProducts = useMemo(() => {
     if (!product || allProducts.length === 0) return [];
-    return allProducts
-      .filter(
-        (p) =>
-          String(p.id) !== String(product.id) &&
-          p.category.toLowerCase() === product.category.toLowerCase(),
-      )
-      .slice(0, 3);
+    const others = allProducts.filter((p) => String(p.id) !== String(product.id));
+    const sameCategory = others.filter(
+      (p) => p.category.toLowerCase() === product.category.toLowerCase(),
+    );
+    const remaining = others.filter(
+      (p) => p.category.toLowerCase() !== product.category.toLowerCase(),
+    );
+    return [...sameCategory, ...remaining].slice(0, 5);
   }, [allProducts, product]);
+
+  const atAGlanceSpecs = useMemo(() => {
+    if (!product) return [];
+    return buildAtAGlanceSpecs(product);
+  }, [product]);
 
   if (!product) return null;
 
@@ -275,24 +246,11 @@ export function QuickViewModal({
       : 0;
 
   const emi12Monthly = Math.max(100, Math.round(product.price / 12));
-  const atAGlanceSpecs = allSpecs.slice(0, 6);
 
-  const totalReviewsCount = productReviews.length + (product.reviewCount ?? 0);
   const averageRating =
-    productReviews.length > 0
-      ? (
-          productReviews.reduce((acc, item) => acc + item.rating, 0) / productReviews.length
-        ).toFixed(1)
-      : product.rating?.toFixed(1);
-
-  const isVerifiedBuyer = Boolean(
-    currentUser &&
-      orders.some(
-        (o) =>
-          o.status !== "cancelled" &&
-          o.items.some((item) => String(item.id) === String(product.id)),
-      ),
-  );
+    typeof product.rating === "number" && product.rating > 0
+      ? product.rating.toFixed(1)
+      : undefined;
 
   const jumpToSection = (tab: DetailTab, elementId: string) => {
     setActiveTab(tab);
@@ -301,43 +259,12 @@ export function QuickViewModal({
     });
   };
 
-  const handleCollectCoupon = (code: string) => {
-    collectPromo(code);
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(code).catch(() => {});
-    }
-    onNotify?.(`Coupon ${code} collected and ready in your cart.`);
-  };
-
   const handleShareProduct = () => {
     const shareText = `${product.name} (${formatPrice(product.price)}) on UrbanMarket`;
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(shareText).catch(() => {});
     }
     onNotify?.(`Copied "${product.name}" details to share.`);
-  };
-
-  const handleSubmitReview = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) {
-      openAuthModal({
-        mode: "signin",
-        reason: "Sign in to post a product review.",
-      });
-      return;
-    }
-    if (!reviewComment.trim()) return;
-    addReview({
-      productId: product.id,
-      userName: currentUser.name,
-      userEmail: currentUser.email,
-      rating: reviewRating,
-      comment: reviewComment,
-      verifiedBuyer: isVerifiedBuyer,
-    });
-    setReviewComment("");
-    setReviewRating(5);
-    onNotify?.("Review posted. Thank you for your feedback!");
   };
 
   const currentView = GALLERY_VIEWS[activeImageIdx] ?? GALLERY_VIEWS[0];
@@ -509,38 +436,48 @@ export function QuickViewModal({
                 </div>
               </div>
 
-              {/* At a glance */}
-              <section className="space-y-4 border-t border-slate-200 pt-6">
-                <h3 className="text-base font-bold text-[#111827]">At a glance</h3>
-                <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
-                  {atAGlanceSpecs.map((spec) => (
-                    <div key={spec.label} className="border-t border-slate-200 pt-2.5">
-                      <p className="text-[11px] font-medium text-slate-500">{spec.label}</p>
-                      <p className="mt-0.5 text-xs font-bold text-[#111827]">{spec.value}</p>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => jumpToSection("specifications", "pdp-specifications")}
-                  className="inline-flex items-center rounded-full bg-[#e8f1fb] px-4 py-2 text-xs font-semibold text-[#0e3a73] transition hover:bg-[#dce9f8]"
-                >
-                  See all {allSpecs.length} specifications
-                </button>
-              </section>
+              {/* At a glance (renders only when admin/catalog specifications exist) */}
+              {atAGlanceSpecs.length > 0 && (
+                <section className="space-y-4 border-t border-slate-200 pt-6">
+                  <h3 className="text-base font-bold text-[#111827]">At a glance</h3>
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
+                    {atAGlanceSpecs.map((spec) => (
+                      <div key={`${spec.label}-${spec.value}`} className="border-t border-slate-200 pt-2.5">
+                        <p className="text-[11px] font-medium text-slate-500">{spec.label}</p>
+                        <p className="mt-0.5 text-xs font-bold text-[#111827]">{spec.value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection("specifications", "pdp-specifications")}
+                    className="inline-flex items-center rounded-full bg-[#e8f1fb] px-4 py-2 text-xs font-semibold text-[#0e3a73] transition hover:bg-[#dce9f8]"
+                  >
+                    See all {allSpecs.length} specifications
+                  </button>
+                </section>
+              )}
             </div>
 
             {/* Right Column: Purchase & Offers */}
             <div className="flex flex-col">
-              {/* Brand / SKU / Wishlist / Share */}
+              {/* Brand / SKU / Compare / Share */}
               <div className="flex items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-extrabold tracking-wide text-[#0e3a73]">
-                    UrbanMarket
-                  </span>
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                    {product.sku ?? `UM-${product.id}`}
-                  </span>
+                  {product.brand && (
+                    <span className="rounded-md bg-[#eef4fb] px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-[#0e3a73]">
+                      {product.brand}
+                    </span>
+                  )}
+                  {product.sku ? (
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                      {product.sku}
+                    </span>
+                  ) : !product.brand ? (
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                      {product.category}
+                    </span>
+                  ) : null}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -565,24 +502,6 @@ export function QuickViewModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (onToggleWishlist) {
-                        onToggleWishlist(product);
-                      } else {
-                        toggleWishlist(product);
-                      }
-                    }}
-                    aria-label={isSaved ? `Remove ${product.name} from saved` : `Save ${product.name}`}
-                    aria-pressed={isSaved}
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white transition hover:border-rose-300"
-                  >
-                    <HeartIcon
-                      filled={isSaved}
-                      className={`h-4 w-4 ${isSaved ? "text-rose-600" : "text-slate-500"}`}
-                    />
-                  </button>
-                  <button
-                    type="button"
                     onClick={handleShareProduct}
                     aria-label={`Share ${product.name}`}
                     className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:text-[#111827]"
@@ -599,29 +518,24 @@ export function QuickViewModal({
                 {product.name}
               </h2>
 
-              {/* Reviews & Stock status */}
+              {/* Rating (only when returned by catalog) & Stock status */}
               <div className="mt-2.5 flex flex-wrap items-center gap-2.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => jumpToSection("reviews", "pdp-reviews")}
-                  className="inline-flex items-center gap-1 font-semibold text-[#0072bc] hover:underline"
-                >
-                  {averageRating ? (
-                    <>
+                {averageRating && (
+                  <>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#111827]">
                       <StarIcon className="h-3.5 w-3.5 text-[#f59e0b]" />
                       <span>
-                        {averageRating} ({totalReviewsCount} review
-                        {totalReviewsCount === 1 ? "" : "s"})
+                        {averageRating}
+                        {typeof product.reviewCount === "number" && product.reviewCount > 0
+                          ? ` (${product.reviewCount})`
+                          : ""}
                       </span>
-                    </>
-                  ) : (
-                    <span>Be the first to review</span>
-                  )}
-                </button>
-
-                <span aria-hidden="true" className="text-slate-300">
-                  |
-                </span>
+                    </span>
+                    <span aria-hidden="true" className="text-slate-300">
+                      |
+                    </span>
+                  </>
+                )}
 
                 {outOfStock ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
@@ -664,7 +578,13 @@ export function QuickViewModal({
                   </div>
                 )}
                 <p className="mt-1.5 text-[11px] text-slate-400">
-                  Distance shipping fee is calculated from your pinned location at checkout.
+                  {product.taxEnabled && product.taxPercentage !== undefined
+                    ? `${
+                        product.priceIncludesTax
+                          ? `Price includes ${product.taxPercentage}% ${product.taxType ?? "VAT"}.`
+                          : `Plus ${product.taxPercentage}% ${product.taxType ?? "VAT"} at checkout.`
+                      } Distance delivery fee applies by area.`
+                    : "Delivery fee is calculated by your chosen region, city, and area at checkout."}
                 </p>
               </div>
 
@@ -778,56 +698,6 @@ export function QuickViewModal({
                 </p>
               )}
 
-              {/* Available coupons */}
-              {activePromos.length > 0 && (
-                <div className="mt-5 rounded-xl border border-[#cce4d4] bg-[#eaf5ee] p-4">
-                  <p className="text-xs font-bold text-[#14532d]">Available coupons</p>
-                  <div className="mt-2.5 space-y-2.5">
-                    {activePromos.map((promo) => {
-                      const isCollected = collectedCode === promo.code;
-                      const discountTag =
-                        promo.discountType === "percent"
-                          ? `${promo.value}% OFF`
-                          : `Rs. ${promo.value} OFF`;
-                      return (
-                        <div
-                          key={promo.code}
-                          className="flex items-center justify-between gap-3 border-b border-[#d4e9db] pb-2 last:border-b-0 last:pb-0"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-xs font-extrabold text-[#111827]">
-                                {promo.code}
-                              </span>
-                              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#15803d]">
-                                {discountTag}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 truncate text-[11px] text-[#3f624d]">
-                              {promo.description}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleCollectCoupon(promo.code)}
-                            className={`shrink-0 rounded-full px-3.5 py-1 text-xs font-bold transition ${
-                              isCollected
-                                ? "bg-white text-[#14532d] ring-1 ring-[#14532d]"
-                                : "bg-[#14532d] text-white hover:bg-[#0f3f22]"
-                            }`}
-                          >
-                            {isCollected ? "Collected" : "Collect"}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="mt-2 text-[11px] text-[#3f624d]">
-                    Apply collected promo codes directly inside your shopping cart at checkout.
-                  </p>
-                </div>
-              )}
-
               {/* Service / Delivery Estimator / Warranty Rows */}
               <div className="mt-5 divide-y divide-slate-200 border-t border-slate-200 text-xs">
                 <div className="flex items-start gap-3 py-3.5">
@@ -835,7 +705,7 @@ export function QuickViewModal({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-bold text-[#111827]">
-                        Pre-purchase delivery &amp; fee check
+                        {product.deliveryInfo || "Pre-purchase delivery & fee check"}
                       </p>
                       {deliveryLocation && (
                         <span className="rounded-full bg-[#eef4fb] px-2.5 py-0.5 text-[11px] font-bold text-[#0e3a73]">
@@ -869,25 +739,25 @@ export function QuickViewModal({
                     <p className="mt-1.5 text-[11px] text-slate-500">
                       {deliveryLocation
                         ? `${deliveryLocation.label} (${deliveryLocation.distanceKm} km, ${getDeliveryZone(deliveryLocation.distanceKm).label}). Ships in ${deliveryLocation.distanceKm > 25 ? "2 days" : "24 hours"}.`
-                        : "Tap a city to preview exact distance shipping before ordering."}
+                        : "Tap a city to preview distance shipping before checkout."}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-start gap-3 py-3">
-                  <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#0e3a73]" />
-                  <div>
-                    <p className="font-bold text-[#111827]">
-                      Warranty: 1 Year UrbanMarket Service Coverage
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => jumpToSection("warranty", "pdp-warranty")}
-                      className="mt-0.5 text-[11px] font-semibold text-[#0072bc] hover:underline"
-                    >
-                      See what is covered
-                    </button>
+                {product.warranty && (
+                  <div className="flex items-start gap-3 py-3">
+                    <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#0e3a73]" />
+                    <div>
+                      <p className="font-bold text-[#111827]">{product.warranty}</p>
+                      <button
+                        type="button"
+                        onClick={() => jumpToSection("warranty", "pdp-warranty")}
+                        className="mt-0.5 text-[11px] font-semibold text-[#0072bc] hover:underline"
+                      >
+                        See what&apos;s covered
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="mt-2 flex flex-wrap gap-2">
@@ -917,11 +787,6 @@ export function QuickViewModal({
                   { id: "overview", label: "Overview", target: "pdp-overview" },
                   { id: "specifications", label: "Specifications", target: "pdp-specifications" },
                   { id: "warranty", label: "Warranty & delivery", target: "pdp-warranty" },
-                  {
-                    id: "reviews",
-                    label: `Reviews (${productReviews.length})`,
-                    target: "pdp-reviews",
-                  },
                 ] as const
               ).map((tab) => {
                 const selected = activeTab === tab.id;
@@ -949,19 +814,25 @@ export function QuickViewModal({
           <section id="pdp-overview" className="grid gap-6 border-b border-slate-200 py-8 md:grid-cols-[220px_minmax(0,1fr)]">
             <h3 className="text-lg font-bold text-[#111827]">About this product</h3>
             <div>
-              {product.description && (
+              {product.description || product.longDescription ? (
                 <p className="mb-4 text-sm leading-relaxed text-slate-600">
                   {product.longDescription || product.description}
                 </p>
-              )}
-              <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
-                {highlights.map((item) => (
-                  <li key={item} className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-700">
-                    <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
+              ) : null}
+              {highlights.length > 0 ? (
+                <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
+                  {highlights.map((item) => (
+                    <li key={item} className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-700">
+                      <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : !product.description && !product.longDescription ? (
+                <p className="text-xs text-slate-500">
+                  Detailed product highlights have not been added yet.
+                </p>
+              ) : null}
             </div>
           </section>
 
@@ -991,7 +862,7 @@ export function QuickViewModal({
                 <div className="grid gap-x-8 sm:grid-cols-2">
                   {filteredSpecs.map((row) => (
                     <div
-                      key={row.label}
+                      key={`${row.label}-${row.value}`}
                       className="flex items-baseline justify-between gap-4 border-b border-slate-200 py-2.5 text-xs"
                     >
                       <span className="text-slate-500">{row.label}</span>
@@ -1012,179 +883,67 @@ export function QuickViewModal({
             <div className="grid gap-6 sm:grid-cols-2">
               <div className="space-y-1.5 text-xs leading-relaxed text-slate-600">
                 <p className="text-sm font-bold text-[#111827]">Warranty</p>
-                <p className="font-semibold text-[#111827]">
-                  1 Year Comprehensive UrbanMarket Warranty
-                </p>
-                <p>Covers manufacturing defects and functional hardware faults from invoice date.</p>
-                <p className="text-slate-500">
-                  Keep your UrbanMarket receipt for rapid service support in Kathmandu or partner hubs.
-                </p>
+                {product.warranty ? (
+                  <>
+                    <p className="font-semibold text-[#111827]">{product.warranty}</p>
+                    <p className="text-slate-500">
+                      Keep your invoice for warranty support. Coverage depends on the product and brand terms.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-slate-500">
+                    No separate warranty term entered for this listing. Keep your invoice for order support.
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5 text-xs leading-relaxed text-slate-600">
                 <p className="text-sm font-bold text-[#111827]">Delivery and help</p>
-                <p className="font-semibold text-[#111827]">
-                  Choose your delivery pin at checkout to see live distance shipping.
-                </p>
+                {product.deliveryInfo && (
+                  <p className="font-semibold text-[#111827]">{product.deliveryInfo}</p>
+                )}
                 <p>
-                  Flat base rate within Kathmandu Ring Road; distance-adjusted courier rates outside Ring Road and across Nepal.
+                  Choose your delivery location at checkout to confirm availability and live distance delivery charges.
                 </p>
               </div>
             </div>
           </section>
 
-          {/* Customer Reviews */}
-          <section id="pdp-reviews" className="grid gap-6 py-8 md:grid-cols-[220px_minmax(0,1fr)]">
-            <div className="space-y-4">
-              <h3 className="text-lg font-bold text-[#111827]">
-                Reviews ({productReviews.length})
-              </h3>
-              {productReviews.length > 0 && (
-                <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-[11px]">
-                  {ratingBreakdown.map((row) => (
-                    <div key={row.stars} className="flex items-center gap-2">
-                      <span className="w-7 font-semibold text-[#111827]">{row.stars} ★</span>
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className="h-full rounded-full bg-[#f59e0b]"
-                          style={{ width: `${row.pct}%` }}
-                        />
-                      </div>
-                      <span className="w-5 text-right text-slate-500">{row.count}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="space-y-5">
-              {productReviews.length > 1 && (
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-slate-500">
-                    Showing {productReviews.length} customer reviews
-                  </span>
-                  <label className="inline-flex items-center gap-2 font-medium text-slate-600">
-                    <span>Sort:</span>
-                    <select
-                      aria-label="Sort product reviews"
-                      value={reviewSort}
-                      onChange={(e) => setReviewSort(e.target.value as ReviewSort)}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-[#111827]"
-                    >
-                      <option value="newest">Most recent</option>
-                      <option value="highest">Highest rating</option>
-                      <option value="lowest">Lowest rating</option>
-                    </select>
-                  </label>
-                </div>
-              )}
-              <form
-                onSubmit={handleSubmitReview}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#111827]">
-                    {currentUser
-                      ? `Write a review as ${currentUser.name}`
-                      : "Sign in to review this product"}
-                  </span>
-                  <div className="flex items-center gap-1" role="group" aria-label="Select rating">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <button
-                        key={star}
-                        type="button"
-                        onClick={() => setReviewRating(star)}
-                        aria-label={`Rate ${star} star${star === 1 ? "" : "s"}`}
-                        className="p-0.5 transition hover:scale-110"
-                      >
-                        <StarIcon
-                          className={`h-4 w-4 ${
-                            star <= reviewRating ? "text-[#f59e0b]" : "text-slate-300"
-                          }`}
-                        />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <textarea
-                  value={reviewComment}
-                  onChange={(e) => setReviewComment(e.target.value)}
-                  rows={2}
-                  placeholder={
-                    currentUser
-                      ? "Share your experience with build quality, value, or delivery..."
-                      : "Sign in first to leave feedback..."
-                  }
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-[#111827] placeholder:text-slate-400 focus:border-[#0e3a73] focus:outline-none"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="rounded-full bg-[#0e3a73] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#092954]"
-                  >
-                    {currentUser ? "Post review" : "Sign in to post"}
-                  </button>
-                </div>
-              </form>
-
-              {productReviews.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  No written customer reviews yet. Be the first to review {product.name}.
-                </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {productReviews.map((rev) => (
-                    <div
-                      key={rev.id}
-                      className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-[#111827]">{rev.userName}</span>
-                          {rev.verifiedBuyer && (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                              Verified Buyer
-                            </span>
-                          )}
-                        </div>
-                        <span className="inline-flex items-center gap-0.5 font-semibold text-[#111827]">
-                          <StarIcon className="h-3.5 w-3.5 text-[#f59e0b]" />
-                          {rev.rating}
-                        </span>
-                      </div>
-                      <p className="mt-2 leading-relaxed text-slate-600">{rev.comment}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Related Products */}
+          {/* You might also like */}
           {relatedProducts.length > 0 && onSelectProduct && (
-            <section className="border-t border-slate-200 pt-6">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                More in {product.category}
-              </p>
-              <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <section className="pt-6">
+              <h3 className="text-base font-bold text-[#111827]">
+                You might also like
+              </h3>
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 {relatedProducts.map((rel) => (
                   <button
                     key={rel.id}
                     type="button"
                     onClick={() => onSelectProduct(rel)}
-                    className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-[#0e3a73] hover:shadow-xs"
+                    className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-2.5 text-left transition hover:border-[#0e3a73] hover:shadow-xs"
                   >
-                    <img
-                      src={rel.image}
-                      alt={rel.name}
-                      onError={(e) => {
-                        if (rel.fallbackImage && e.currentTarget.src !== rel.fallbackImage) {
-                          e.currentTarget.src = rel.fallbackImage;
-                        }
-                      }}
-                      className="h-14 w-14 shrink-0 rounded-lg object-cover bg-slate-50"
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-[#111827]">{rel.name}</p>
-                      <p className="mt-0.5 text-xs font-extrabold text-[#0e3a73]">
+                    <div className="aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#f4f7fb]">
+                      <img
+                        src={rel.image}
+                        alt={rel.name}
+                        onError={(e) => {
+                          if (rel.fallbackImage && e.currentTarget.src !== rel.fallbackImage) {
+                            e.currentTarget.src = rel.fallbackImage;
+                          }
+                        }}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
+                      />
+                    </div>
+                    <div className="mt-2.5 min-w-0 flex-1">
+                      {(rel.brand || rel.category) && (
+                        <span className="inline-block rounded bg-[#eef4fb] px-1.5 py-0.5 text-[10px] font-bold text-[#0e3a73]">
+                          {rel.brand ?? rel.category}
+                        </span>
+                      )}
+                      <p className="mt-1 line-clamp-2 text-xs font-bold text-[#111827]">
+                        {rel.name}
+                      </p>
+                      <p className="mt-1 text-xs font-extrabold text-[#0e3a73]">
                         {formatPrice(rel.price)}
                       </p>
                     </div>

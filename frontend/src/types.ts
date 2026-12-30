@@ -17,13 +17,46 @@ export interface Product {
   reviewCount?: number;
   colorway?: string;
   specs?: string[];
+  highlights?: string[];
+  warranty?: string;
+  deliveryInfo?: string;
   createdAt?: string;
+  taxEnabled?: boolean;
+  taxRateId?: string | null;
+  taxType?: string;
+  taxPercentage?: number;
+  priceIncludesTax?: boolean;
+}
+
+export interface TaxRate {
+  id: string;
+  name: string;
+  rate: number;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TaxSettings {
+  taxEnabled: boolean;
+  defaultTaxRateId: string | null;
+  defaultTaxRate: number;
+  priceIncludesTax: boolean;
+  updatedAt?: string;
 }
 
 export interface CartItem extends Product {
   quantity: number;
   itemId?: number | string;
   productId?: number | string;
+  subtotal?: number;
+  taxEnabled?: boolean;
+  taxName?: string;
+  taxRate?: number;
+  priceIncludesTax?: boolean;
+  taxAmount?: number;
+  lineTotal?: number;
 }
 
 export type OrderStatus =
@@ -42,22 +75,46 @@ export interface OrderStatusHistoryEntry {
   createdAt: string;
 }
 
-export type PaymentMethod =
-  | "Cash on Delivery"
-  | "eSewa"
-  | "Khalti"
-  | "Fonepay QR";
+export type PaymentMethod = "Cash on Delivery" | "COD";
+
+export type DeliveryAddressLabel = "HOME" | "OFFICE";
 
 export interface DeliveryLocation {
   label: string;
   lat: number;
   lng: number;
   distanceKm: number;
+  addressId?: string;
+  regionId?: string;
+  cityId?: string;
+  areaId?: string;
+  deliveryFee?: number;
+  fullName?: string;
+  phone?: string;
+  region?: string;
+  city?: string;
+  area?: string;
+  building?: string;
+  landmark?: string;
+  addressLine?: string;
+  deliveryLabel?: DeliveryAddressLabel;
 }
 
 export interface SavedAddress {
   id: string;
-  tag: string;
+  tag: DeliveryAddressLabel;
+  fullName: string;
+  phone: string;
+  regionId?: string;
+  cityId?: string;
+  areaId?: string;
+  region: string;
+  city: string;
+  area: string;
+  building: string;
+  landmark: string;
+  addressLine: string;
+  deliveryFee?: number;
   location: DeliveryLocation;
 }
 
@@ -87,6 +144,7 @@ export interface PurchaseOrder {
   cartName: string;
   items: CartItem[];
   subtotal: number;
+  taxAmount?: number;
   discount?: number;
   promoCode?: string;
   shipping: number;

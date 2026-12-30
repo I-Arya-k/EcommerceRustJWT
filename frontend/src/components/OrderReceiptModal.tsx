@@ -11,6 +11,9 @@ interface OrderReceiptModalProps {
 
 function buildReceiptHtmlDocument(order: PurchaseOrder): string {
   const schedule = getOrderFulfillmentSchedule(order);
+  const addressText = order.deliveryLocation
+    ? `${order.deliveryLocation.label} (${order.deliveryLocation.distanceKm} km)`
+    : order.shippingAddress;
   const rows = order.items
     .map(
       (item) => `
@@ -35,7 +38,7 @@ function buildReceiptHtmlDocument(order: PurchaseOrder): string {
   <div style="background:#f9fbfd;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-size:13px;">
     <p style="margin:4px 0;"><strong>Customer:</strong> ${order.userEmail}</p>
     ${order.contactPhone ? `<p style="margin:4px 0;"><strong>Phone:</strong> ${order.contactPhone}</p>` : ""}
-    ${order.deliveryLocation ? `<p style="margin:4px 0;"><strong>Delivery Pin:</strong> ${order.deliveryLocation.label} (${order.deliveryLocation.distanceKm} km)</p>` : ""}
+    ${addressText ? `<p style="margin:4px 0;"><strong>Delivery Address:</strong> ${addressText}</p>` : ""}
     ${order.deliveryNote ? `<p style="margin:4px 0;"><strong>Landmark / Note:</strong> ${order.deliveryNote}</p>` : ""}
     <p style="margin:4px 0;"><strong>Payment Method:</strong> ${order.paymentMethod ?? "Cash on Delivery"}</p>
     <p style="margin:4px 0;"><strong>Scheduled Ship Date:</strong> ${schedule.shipDateFormatted}</p>
@@ -53,8 +56,9 @@ function buildReceiptHtmlDocument(order: PurchaseOrder): string {
   </table>
   <div style="text-align:right;font-size:14px;">
     <p style="margin:4px 0;">Subtotal: ${formatPrice(order.subtotal)}</p>
+    ${order.taxAmount && order.taxAmount > 0 ? `<p style="margin:4px 0;">Tax: ${formatPrice(order.taxAmount)}</p>` : ""}
     ${order.discount ? `<p style="margin:4px 0;color:#1a7f45;">Promo (${order.promoCode ?? "Discount"}): -${formatPrice(order.discount)}</p>` : ""}
-    <p style="margin:4px 0;">Distance Shipping: ${formatPrice(order.shipping)}</p>
+    <p style="margin:4px 0;">Delivery Fee: ${formatPrice(order.shipping)}</p>
     <p style="margin:8px 0 0;font-size:18px;"><strong>Total: ${formatPrice(order.total)}</strong></p>
   </div>
 </body>
@@ -140,11 +144,13 @@ export function OrderReceiptModal({ order, onClose }: OrderReceiptModalProps) {
                 {formatShortDate(order.createdAt)} &middot; {schedule.currentStageLabel}
               </p>
             </div>
-            {order.deliveryLocation && (
+            {(order.deliveryLocation || order.shippingAddress) && (
               <div>
-                <p className="text-[#5b6b80]">Delivery Pin</p>
+                <p className="text-[#5b6b80]">Delivery Address</p>
                 <p className="font-bold text-[#12233a]">
-                  {order.deliveryLocation.label} ({order.deliveryLocation.distanceKm} km)
+                  {order.deliveryLocation
+                    ? `${order.deliveryLocation.label} (${order.deliveryLocation.distanceKm} km)`
+                    : order.shippingAddress}
                 </p>
               </div>
             )}
@@ -178,8 +184,8 @@ export function OrderReceiptModal({ order, onClose }: OrderReceiptModalProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#eef3f9]">
-              {order.items.map((item) => (
-                <tr key={item.id}>
+              {order.items.map((item, idx) => (
+                <tr key={`${item.id}-${idx}`}>
                   <td className="py-2.5 font-semibold text-[#12233a]">{item.name}</td>
                   <td className="py-2.5 text-center text-[#33465f]">{item.quantity}</td>
                   <td className="py-2.5 text-right text-[#33465f]">
@@ -195,13 +201,16 @@ export function OrderReceiptModal({ order, onClose }: OrderReceiptModalProps) {
 
           <div className="space-y-1.5 border-t border-[#e3e9f0] pt-3 text-right">
             <p className="text-[#5b6b80]">Subtotal: {formatPrice(order.subtotal)}</p>
+            {order.taxAmount && order.taxAmount > 0 ? (
+              <p className="text-[#5b6b80]">Tax: {formatPrice(order.taxAmount)}</p>
+            ) : null}
             {order.discount && order.discount > 0 ? (
               <p className="font-semibold text-[#1a7f45]">
                 Promo ({order.promoCode ?? "Applied"}): -{formatPrice(order.discount)}
               </p>
             ) : null}
             <p className="text-[#5b6b80]">
-              Distance Shipping: {formatPrice(order.shipping)}
+              Delivery Fee: {formatPrice(order.shipping)}
             </p>
             <p className="text-base font-extrabold text-[#12233a]">
               Total: {formatPrice(order.total)}

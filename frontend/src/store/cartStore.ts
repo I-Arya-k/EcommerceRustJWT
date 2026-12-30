@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  type CartApiResponse,
   addCartItemApi,
   clearCartApi,
   fetchCartApi,
@@ -91,6 +92,9 @@ interface CartState {
   catalogProducts: Product[];
   cartName: string;
   deliveryLocation: DeliveryLocation | null;
+  serverSubtotal: number | null;
+  serverTaxAmount: number | null;
+  serverTotal: number | null;
   ownerEmail: string | null;
   cartSyncing: boolean;
   cartError: string | null;
@@ -110,7 +114,7 @@ interface CartState {
 export const useCartStore = create<CartState>((set, get) => {
   const applyRemoteMutation = async (
     previousItems: CartItem[],
-    request: () => Promise<{ items: CartItem[] }>,
+    request: () => Promise<CartApiResponse>,
   ) => {
     try {
       const serverCart = await request();
@@ -119,7 +123,13 @@ export const useCartStore = create<CartState>((set, get) => {
         get().catalogProducts,
         previousItems,
       );
-      set({ items: enriched, cartError: null });
+      set({
+        items: enriched,
+        serverSubtotal: serverCart.subtotal,
+        serverTaxAmount: serverCart.taxAmount ?? null,
+        serverTotal: serverCart.total,
+        cartError: null,
+      });
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Could not sync cart with server.";
@@ -132,6 +142,9 @@ export const useCartStore = create<CartState>((set, get) => {
     catalogProducts: [],
     cartName: readCartNameFromStorage(null),
     deliveryLocation: null,
+    serverSubtotal: null,
+    serverTaxAmount: null,
+    serverTotal: null,
     ownerEmail: null,
     cartSyncing: false,
     cartError: null,
@@ -153,6 +166,9 @@ export const useCartStore = create<CartState>((set, get) => {
         set({
           items: [],
           cartName: DEFAULT_CART_NAME,
+          serverSubtotal: null,
+          serverTaxAmount: null,
+          serverTotal: null,
           ownerEmail: null,
           cartError: null,
           cartSyncing: false,
@@ -182,7 +198,13 @@ export const useCartStore = create<CartState>((set, get) => {
       });
 
       if (!hasAuthSession(cleanEmail)) {
-        set({ items: guestItems, cartSyncing: false });
+        set({
+          items: guestItems,
+          serverSubtotal: null,
+          serverTaxAmount: null,
+          serverTotal: null,
+          cartSyncing: false,
+        });
         return;
       }
 
@@ -197,7 +219,14 @@ export const useCartStore = create<CartState>((set, get) => {
           get().catalogProducts,
           guestItems,
         );
-        set({ items: enriched, cartSyncing: false, cartError: null });
+        set({
+          items: enriched,
+          serverSubtotal: serverCart.subtotal,
+          serverTaxAmount: serverCart.taxAmount ?? null,
+          serverTotal: serverCart.total,
+          cartSyncing: false,
+          cartError: null,
+        });
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "Unable to load your cart from server.";
@@ -219,7 +248,14 @@ export const useCartStore = create<CartState>((set, get) => {
           get().catalogProducts,
           get().items,
         );
-        set({ items: enriched, cartSyncing: false, cartError: null });
+        set({
+          items: enriched,
+          serverSubtotal: serverCart.subtotal,
+          serverTaxAmount: serverCart.taxAmount ?? null,
+          serverTotal: serverCart.total,
+          cartSyncing: false,
+          cartError: null,
+        });
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "Unable to refresh your cart.";
@@ -363,7 +399,13 @@ export const useCartStore = create<CartState>((set, get) => {
       if (!state.ownerEmail) {
         writeGuestCart([]);
       }
-      set({ items: [], cartError: null });
+      set({
+        items: [],
+        serverSubtotal: null,
+        serverTaxAmount: null,
+        serverTotal: null,
+        cartError: null,
+      });
 
       if (!options?.skipRemote && hasAuthSession(state.ownerEmail)) {
         void applyRemoteMutation(previousItems, () => clearCartApi());

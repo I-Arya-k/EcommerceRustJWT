@@ -9,19 +9,17 @@ import { CompareTray } from "./components/CompareTray";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { Hero } from "./components/Hero";
-import { CheckIcon, CloseIcon, HeartIcon, CartIcon, LockIcon, MapPinIcon, ShieldIcon } from "./components/Icons";
+import { CheckIcon, CloseIcon, CartIcon, LockIcon, MapPinIcon, ShieldIcon } from "./components/Icons";
 import { OrderHistoryModal } from "./components/OrderHistoryModal";
 import { ProductCard } from "./components/ProductCard";
 import { QuickViewModal } from "./components/QuickViewModal";
 import { SearchFilters } from "./components/SearchFilters";
 import { EmptyState, ErrorState, LoadingState } from "./components/States";
 import { Showcase } from "./components/Showcase";
-import { WishlistModal } from "./components/WishlistModal";
 import { formatPrice } from "./format";
 import { useAuthStore } from "./store/authStore";
 import { getMaxCartQuantity, selectCount, useCartStore } from "./store/cartStore";
 import { useRecentStore } from "./store/recentStore";
-import { useWishlistStore } from "./store/wishlistStore";
 import type { Product, SortOption } from "./types";
 
 export default function App() {
@@ -36,7 +34,6 @@ export default function App() {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(24);
   const [cartOpen, setCartOpen] = useState(false);
-  const [wishlistOpen, setWishlistOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(() => window.location.hash === "#admin");
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>("products");
@@ -56,8 +53,6 @@ export default function App() {
   const cartError = useCartStore((s) => s.cartError);
   const clearCartError = useCartStore((s) => s.clearCartError);
   const syncStockFromCatalog = useCartStore((s) => s.syncStockFromCatalog);
-  const wishlistCount = useWishlistStore((s) => s.items.length);
-  const toggleWishlist = useWishlistStore((s) => s.toggleItem);
   const queryClient = useQueryClient();
 
   const setAdminView = useCallback((open: boolean) => {
@@ -230,15 +225,6 @@ export default function App() {
     setToast(message);
   };
 
-  const handleToggleWishlist = (product: Product) => {
-    const added = toggleWishlist(product);
-    setToast(
-      added
-        ? `Saved ${product.name} to your wishlist.`
-        : `Removed ${product.name} from saved items.`,
-    );
-  };
-
   const resetFilters = () => {
     setQuery("");
     setCategory("");
@@ -260,29 +246,32 @@ export default function App() {
       sortBy !== "featured",
   );
 
+  const isAdminWorkspace = adminOpen && currentUser?.role === "admin";
+
   return (
     <div id="top" className="flex min-h-screen flex-col overflow-x-clip bg-white text-[#111827]">
-      <Header
-        query={query}
-        category={category}
-        categories={categories}
-        products={data}
-        onQueryChange={setQuery}
-        onCategoryChange={setCategory}
-        onQuickView={setQuickViewProduct}
-        cartOpen={cartOpen}
-        onCartClick={handleCartClick}
-        onOpenWishlist={() => setWishlistOpen(true)}
-        onOpenOrders={() => setOrdersOpen(true)}
-        adminView={adminOpen}
-        onToggleAdmin={() => {
-          setAdminInitialTab("products");
-          setAdminView(!adminOpen);
-        }}
-        cartButtonRef={cartButtonRef}
-      />
+      {!isAdminWorkspace && (
+        <Header
+          query={query}
+          category={category}
+          categories={categories}
+          products={data}
+          onQueryChange={setQuery}
+          onCategoryChange={setCategory}
+          onQuickView={setQuickViewProduct}
+          cartOpen={cartOpen}
+          onCartClick={handleCartClick}
+          onOpenOrders={() => setOrdersOpen(true)}
+          adminView={adminOpen}
+          onToggleAdmin={() => {
+            setAdminInitialTab("products");
+            setAdminView(!adminOpen);
+          }}
+          cartButtonRef={cartButtonRef}
+        />
+      )}
 
-      {adminOpen && currentUser?.role === "admin" ? (
+      {isAdminWorkspace ? (
         <AdminPanel
           initialTab={adminInitialTab}
           onBackToStore={() => setAdminView(false)}
@@ -295,10 +284,6 @@ export default function App() {
             onQuickView={setQuickViewProduct}
             onSelectCategory={setCategory}
             onOpenCart={handleCartClick}
-            onEditHero={() => {
-              setAdminInitialTab("banners");
-              setAdminView(true);
-            }}
           />
 
           <main id="catalog" className="mx-auto w-full max-w-7xl flex-1 space-y-7 bg-white px-3.5 pb-6 pt-3 sm:space-y-11 sm:px-6 sm:pb-10 sm:pt-4">
@@ -318,7 +303,7 @@ export default function App() {
                 <LockIcon className="h-4 w-4 shrink-0 text-[#123C70]" />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-[#202B3C]">Secure Payments</p>
-                  <p className="hidden truncate text-[11px] text-[#687386] sm:block">eSewa, Khalti, Fonepay &amp; COD</p>
+                  <p className="hidden truncate text-[11px] text-[#687386] sm:block">Cash on Delivery (COD)</p>
                 </div>
               </li>
               <li className="flex items-center gap-2.5 px-1 sm:px-3 lg:justify-center">
@@ -347,8 +332,6 @@ export default function App() {
                 }}
                 onQuickView={setQuickViewProduct}
                 onAddToCart={(prod) => handleAddToCart(prod, 1)}
-                onToggleWishlist={handleToggleWishlist}
-                onNotify={(msg) => setToast(msg)}
               />
             )}
 
@@ -557,7 +540,6 @@ export default function App() {
                                 product={p}
                                 onAddToCart={(prod) => handleAddToCart(prod, 1)}
                                 onQuickView={setQuickViewProduct}
-                                onToggleWishlist={handleToggleWishlist}
                                 onNotify={(msg) => setToast(msg)}
                               />
                             ))}
@@ -636,58 +618,60 @@ export default function App() {
         </>
       )}
 
-      <Footer
-        categories={categories}
-        onSelectCategory={(cat) => {
-          setAdminView(false);
-          setCategory(cat);
-        }}
-      />
+      {!isAdminWorkspace && (
+        <>
+          <Footer
+            categories={categories}
+            onSelectCategory={(cat) => {
+              setAdminView(false);
+              setCategory(cat);
+            }}
+          />
 
-      {/* Sticky Mobile Bottom Navigation Bar */}
-      <nav
-        aria-label="Mobile quick actions"
-        className="fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t border-[#e3e9f0] bg-white/95 py-2 backdrop-blur-md md:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setAdminView(false);
-            document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" });
-          }}
-          className="flex flex-col items-center gap-0.5 text-[11px] font-semibold text-[#33465f]"
-        >
-          <span>Shop</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setWishlistOpen(true)}
-          className="flex items-center gap-1 text-[11px] font-semibold text-[#33465f]"
-        >
-          <HeartIcon filled={wishlistCount > 0} className="h-3.5 w-3.5 text-[#e11d48]" />
-          <span>Saved ({wishlistCount})</span>
-        </button>
-        {currentUser && (
-          <button
-            type="button"
-            onClick={() => setOrdersOpen(true)}
-            className="text-[11px] font-semibold text-[#33465f]"
+          {/* Sticky Mobile Bottom Navigation Bar */}
+          <nav
+            aria-label="Mobile quick actions"
+            className="fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t border-[#e3e9f0] bg-white/95 py-2 backdrop-blur-md md:hidden"
           >
-            Orders
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={handleCartClick}
-          aria-label={`Open cart (${cartCount})`}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#f4c430] px-3 py-1.5 text-[11px] font-bold text-[#111827]"
-        >
-          <CartIcon className="h-3.5 w-3.5" />
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#123C70] px-1 text-[10px] font-bold text-white">
-            {cartCount}
-          </span>
-        </button>
-      </nav>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminView(false);
+                document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" });
+              }}
+              className="flex flex-col items-center gap-0.5 text-[11px] font-semibold text-[#33465f]"
+            >
+              <span>Shop</span>
+            </button>
+            {currentUser && currentUser.role !== "admin" && (
+              <button
+                type="button"
+                onClick={() => setOrdersOpen(true)}
+                className="text-[11px] font-semibold text-[#33465f]"
+              >
+                Orders
+              </button>
+            )}
+            {currentUser?.role !== "admin" && (
+              <button
+                type="button"
+                onClick={handleCartClick}
+                aria-label={`Open cart (${cartCount})`}
+                className="inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-[#123C70]"
+              >
+                <span className="relative inline-flex items-center justify-center">
+                  <CartIcon className="h-5 w-5" />
+                  {cartCount > 0 && (
+                    <span className="absolute -right-2 -top-2 inline-flex h-[17px] min-w-[18px] items-center justify-center rounded-[5px] bg-[#D11A1A] px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
+                      {cartCount}
+                    </span>
+                  )}
+                </span>
+              </button>
+            )}
+          </nav>
+        </>
+      )}
 
       {cartOpen && (
         <CartDrawer
@@ -701,15 +685,6 @@ export default function App() {
           }}
         />
       )}
-
-      <WishlistModal
-        open={wishlistOpen}
-        products={data}
-        onClose={() => setWishlistOpen(false)}
-        onAddToCart={(prod) => handleAddToCart(prod, 1)}
-        onQuickView={setQuickViewProduct}
-        onNotify={(msg) => setToast(msg)}
-      />
 
       <OrderHistoryModal
         open={ordersOpen}
@@ -727,7 +702,6 @@ export default function App() {
         onSelectCategory={setCategory}
         onAddToCart={handleAddToCart}
         onBuyNow={handleBuyNow}
-        onToggleWishlist={handleToggleWishlist}
         onNotify={(msg) => setToast(msg)}
       />
 

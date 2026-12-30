@@ -29,12 +29,20 @@ interface RawCartItem {
   image?: string | null;
   sku?: string | null;
   quantity?: number | string;
+  subtotal?: number | string | null;
+  tax_enabled?: boolean | null;
+  tax_name?: string | null;
+  tax_rate?: number | string | null;
+  price_includes_tax?: boolean | null;
+  tax_amount?: number | string | null;
+  line_total?: number | string | null;
   product?: RawCartProduct | null;
 }
 
 export interface CartApiResponse {
   items: CartItem[];
   subtotal: number;
+  taxAmount?: number;
   total: number;
 }
 
@@ -60,6 +68,24 @@ function normalizeCartItem(raw: RawCartItem): CartItem {
   const resolved = resolveImageUrl(raw.image_url ?? raw.image ?? prod.image_url ?? prod.image);
   const fallback = fallbackImage(name);
 
+  const quantity = Math.max(1, Math.floor(Number(raw.quantity ?? 1) || 1));
+  const itemSubtotal =
+    raw.subtotal !== undefined && raw.subtotal !== null && Number.isFinite(Number(raw.subtotal))
+      ? Number(raw.subtotal)
+      : undefined;
+  const taxRate =
+    raw.tax_rate !== undefined && raw.tax_rate !== null && Number.isFinite(Number(raw.tax_rate))
+      ? Number(raw.tax_rate)
+      : undefined;
+  const taxAmount =
+    raw.tax_amount !== undefined && raw.tax_amount !== null && Number.isFinite(Number(raw.tax_amount))
+      ? Number(raw.tax_amount)
+      : undefined;
+  const lineTotal =
+    raw.line_total !== undefined && raw.line_total !== null && Number.isFinite(Number(raw.line_total))
+      ? Number(raw.line_total)
+      : undefined;
+
   return {
     id: productId,
     itemId: raw.id ?? raw.item_id,
@@ -72,7 +98,18 @@ function normalizeCartItem(raw: RawCartItem): CartItem {
     category: String(raw.category ?? prod.category ?? "General"),
     image: resolved || fallback,
     fallbackImage: fallback,
-    quantity: Math.max(1, Math.floor(Number(raw.quantity ?? 1) || 1)),
+    quantity,
+    ...(itemSubtotal !== undefined ? { subtotal: itemSubtotal } : {}),
+    ...(raw.tax_enabled !== undefined && raw.tax_enabled !== null
+      ? { taxEnabled: raw.tax_enabled }
+      : {}),
+    ...(raw.tax_name ? { taxName: raw.tax_name } : {}),
+    ...(taxRate !== undefined ? { taxRate } : {}),
+    ...(raw.price_includes_tax !== undefined && raw.price_includes_tax !== null
+      ? { priceIncludesTax: raw.price_includes_tax }
+      : {}),
+    ...(taxAmount !== undefined ? { taxAmount } : {}),
+    ...(lineTotal !== undefined ? { lineTotal } : {}),
   };
 }
 
@@ -98,11 +135,14 @@ function normalizeCartPayload(payload: unknown): CartApiResponse | null {
   const items = rawItems.map(normalizeCartItem);
   const computedSubtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const subtotal = Number(obj.subtotal ?? computedSubtotal);
-  const total = Number(obj.total ?? subtotal);
+  const rawTax = obj.tax_amount !== undefined && obj.tax_amount !== null ? Number(obj.tax_amount) : undefined;
+  const taxAmount = rawTax !== undefined && Number.isFinite(rawTax) ? rawTax : undefined;
+  const total = Number(obj.total ?? subtotal + (taxAmount ?? 0));
 
   return {
     items,
     subtotal: Number.isFinite(subtotal) ? subtotal : computedSubtotal,
+    ...(taxAmount !== undefined ? { taxAmount } : {}),
     total: Number.isFinite(total) ? total : computedSubtotal,
   };
 }

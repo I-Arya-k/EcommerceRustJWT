@@ -1,16 +1,63 @@
 import { useCallback, useEffect, useState } from "react";
-import { useAuthStore } from "../store/authStore";
 import { useCartStore } from "../store/cartStore";
-import { useHeroStore } from "../store/heroStore";
-import type { Product } from "../types";
+import type { HeroSlide, Product } from "../types";
 import { ArrowRightIcon } from "./Icons";
+
+const HERO_SLIDES: HeroSlide[] = [
+  {
+    id: "audio-sale",
+    discountBadge: "Save up to 25%",
+    titleLine1: "Upgrade your sound.",
+    titleLine2: "Save 25% today.",
+    description:
+      "Wireless Headphones now Rs. 7,999 (was Rs. 10,500) and Studio Monitor Speakers Rs. 19,999 (was Rs. 23,500). Crafted for quiet focus.",
+    image:
+      "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=1600&q=80",
+    imageAlt: "Black over-ear wireless studio headphones",
+    primaryLabel: "Shop Audio Deals",
+    categoryFilter: "Electronics",
+    secondaryLabel: "Inspect Headphones",
+    secondaryAction: "product",
+    featuredProductId: 1,
+    featuredProductName: "Wireless Headphones",
+  },
+  {
+    id: "workspace-shipping",
+    discountBadge: "Workspace Essentials",
+    titleLine1: "Build a calmer desk.",
+    titleLine2: "Curated studio gear.",
+    description:
+      "Pair our tactile 65% Mechanical Keyboard with the Merino Desk Mat for comfortable daily productivity.",
+    image:
+      "https://images.unsplash.com/photo-1787112824762-8554bbcc9847?auto=format&fit=crop&w=1600&q=80",
+    imageAlt: "Minimalist desk workspace setup with keyboard and mat",
+    primaryLabel: "Shop Workspace",
+    categoryFilter: "Workspace",
+    secondaryLabel: "View Cart",
+    secondaryAction: "cart",
+  },
+  {
+    id: "home-lighting",
+    discountBadge: "23% Off Desk Lamp",
+    titleLine1: "Warm studio light.",
+    titleLine2: "Designed to last.",
+    description:
+      "Articulated LED Desk Lamp now Rs. 3,299 (was Rs. 4,299) plus double-wall insulated Steel Water Bottles for everyday hydration.",
+    image:
+      "https://images.unsplash.com/photo-1517991104123-1d56a6e81ed9?auto=format&fit=crop&w=1600&q=80",
+    imageAlt: "Minimal black LED desk lamp on wooden desk",
+    primaryLabel: "Shop Home Deals",
+    categoryFilter: "Home",
+    secondaryLabel: "View All Products",
+    secondaryAction: "all",
+  },
+];
 
 interface HeroProps {
   products?: Product[];
   onQuickView: (product: Product) => void;
   onSelectCategory: (category: string) => void;
   onOpenCart: () => void;
-  onEditHero?: () => void;
 }
 
 export function Hero({
@@ -18,10 +65,8 @@ export function Hero({
   onQuickView,
   onSelectCategory,
   onOpenCart,
-  onEditHero,
 }: HeroProps) {
-  const slides = useHeroStore((s) => s.slides);
-  const currentUser = useAuthStore((s) => s.currentUser);
+  const slides = HERO_SLIDES;
   const cartName = useCartStore((s) => s.cartName);
 
   const [activeIndex, setActiveIndex] = useState(0);
@@ -103,16 +148,6 @@ export function Hero({
             className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b3563]/65 via-transparent to-black/15 sm:bg-gradient-to-r sm:from-[#082b55] sm:via-[#082b55]/75 sm:to-transparent"
           />
         </div>
-
-        {currentUser?.role === "admin" && onEditHero && (
-          <button
-            type="button"
-            onClick={onEditHero}
-            className="absolute right-3 top-3 z-20 rounded-full border border-white/35 bg-[#12233a]/80 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-sm transition hover:bg-[#12233a] sm:right-4 sm:top-4 sm:px-3.5 sm:py-1.5 sm:text-xs"
-          >
-            Edit Banners
-          </button>
-        )}
 
         {/* Slide Content */}
         <div className="z-10 flex flex-col justify-center bg-[#0b3563] px-4 pb-3.5 pt-3 sm:relative sm:mx-auto sm:min-h-[400px] sm:max-w-6xl sm:bg-transparent sm:px-16 sm:py-14 lg:min-h-[430px] lg:px-20">

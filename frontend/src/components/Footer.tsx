@@ -1,22 +1,9 @@
-import { useState } from "react";
-import { CheckIcon } from "./Icons";
-
 interface FooterProps {
   categories?: string[];
   onSelectCategory?: (category: string) => void;
 }
 
 export function Footer({ onSelectCategory }: FooterProps) {
-  const [email, setEmail] = useState("");
-  const [subscribed, setSubscribed] = useState(false);
-
-  const handleSubscribe = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim()) return;
-    setSubscribed(true);
-    setEmail("");
-  };
-
   const goCatalog = (cat = "") => {
     onSelectCategory?.(cat);
     document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" });
@@ -24,47 +11,6 @@ export function Footer({ onSelectCategory }: FooterProps) {
 
   return (
     <footer id="footer" className="border-t border-[#E5E9F0] bg-[#123C70] pb-20 text-slate-200 md:pb-0">
-      {/* J. Clean Newsletter Strip */}
-      <div className="border-b border-white/10 bg-[#0E315C]">
-        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 py-6 sm:flex-row sm:items-center sm:px-6">
-          <div>
-            <p className="text-sm font-bold text-white">
-              Subscribe for stock alerts and seasonal deals
-            </p>
-            <p className="text-xs text-slate-300">
-              Receive price drops and new appliance launches in Nepal.
-            </p>
-          </div>
-          {subscribed ? (
-            <p className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-xs font-semibold text-[#F5B82E]">
-              <CheckIcon className="h-3.5 w-3.5" />
-              Subscribed successfully
-            </p>
-          ) : (
-            <form onSubmit={handleSubscribe} className="flex w-full max-w-sm gap-2">
-              <label htmlFor="newsletter-email" className="sr-only">
-                Email address
-              </label>
-              <input
-                id="newsletter-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="min-w-0 flex-1 rounded-lg border border-white/20 bg-white/10 px-3.5 py-2 text-xs text-white placeholder:text-slate-300/75 focus:border-[#F5B82E] focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="shrink-0 rounded-lg bg-[#F5B82E] px-4 py-2 text-xs font-bold text-[#202B3C] transition hover:bg-[#e5a920]"
-              >
-                Subscribe
-              </button>
-            </form>
-          )}
-        </div>
-      </div>
-
       {/* 4 Organized Footer Columns */}
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-14">
         <div className="grid gap-7 sm:grid-cols-2 sm:gap-10 lg:grid-cols-[1.35fr_1fr_1fr_1.15fr]">
@@ -181,10 +127,7 @@ export function Footer({ onSelectCategory }: FooterProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-white">
-            <span className="rounded border border-white/20 bg-white/10 px-2.5 py-1">eSewa</span>
-            <span className="rounded border border-white/20 bg-white/10 px-2.5 py-1">Khalti</span>
-            <span className="rounded border border-white/20 bg-white/10 px-2.5 py-1">Fonepay QR</span>
-            <span className="rounded border border-white/20 bg-white/10 px-2.5 py-1">Cash on Delivery</span>
+            <span className="rounded border border-white/20 bg-white/10 px-2.5 py-1">Cash on Delivery (COD)</span>
             <button
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
