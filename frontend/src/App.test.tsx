@@ -586,16 +586,29 @@ describe("App", () => {
     await user.click(screen.getByRole("tab", { name: /media library/i }));
     expect(await screen.findByText("headphones.jpg")).toBeInTheDocument();
 
-    // Switch back to Products and test inline stock increment + #admin hash persistence
+    // Switch back to Products, ensure no outer stock controls exist, and update stock inside Edit + #admin hash persistence
     await user.click(screen.getByRole("tab", { name: /manage products/i }));
     expect(window.location.hash).toBe("#admin");
 
+    expect(screen.queryByRole("button", { name: /increase stock/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /decrease stock/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /edit stock/i })).not.toBeInTheDocument();
+
     vi.mocked(adminApi.updateAdminProduct).mockResolvedValueOnce({
       ...PRODUCTS[0],
-      stock: 1,
+      stock: 12,
     });
-    await user.click(await screen.findByRole("button", { name: /increase stock for wireless headphones/i }));
-    expect(adminApi.updateAdminProduct).toHaveBeenCalledWith(PRODUCTS[0].id, { stock: 1 });
+    const editButtons = await screen.findAllByRole("button", { name: /^edit$/i });
+    await user.click(editButtons[0]);
+    const editDialog = screen.getByRole("dialog", { name: /edit product/i });
+    const stockInput = within(editDialog).getByLabelText(/stock quantity/i);
+    await user.clear(stockInput);
+    await user.type(stockInput, "12");
+    await user.click(within(editDialog).getByRole("button", { name: /save changes/i }));
+    expect(adminApi.updateAdminProduct).toHaveBeenCalledWith(
+      PRODUCTS[0].id,
+      expect.objectContaining({ stock: 12 }),
+    );
 
     // Import CSV file
     vi.mocked(adminApi.parseProductsCsv).mockReturnValueOnce({
@@ -892,7 +905,7 @@ describe("App", () => {
     await user.click(within(cart).getByRole("button", { name: /^apply$/i }));
     expect(await within(cart).findByText(/promo applied: -rs\. 1,500/i)).toBeInTheDocument();
 
-    expect(within(cart).getByText(/cash on delivery \(cod\)/i)).toBeInTheDocument();
+    expect(within(cart).getByText(/^cash on delivery \(cod\)$/i)).toBeInTheDocument();
     await user.click(within(cart).getByRole("button", { name: /proceed to pay/i }));
 
     expect(await within(cart).findByText(/order confirmed/i)).toBeInTheDocument();

@@ -99,8 +99,6 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
   const [prodPriceIncludesTax, setProdPriceIncludesTax] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | string | null>(null);
-  const [editingStockId, setEditingStockId] = useState<number | string | null>(null);
-  const [draftStock, setDraftStock] = useState("");
   const [exportingCsv, setExportingCsv] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
   const [importSummary, setImportSummary] = useState<{
@@ -316,19 +314,6 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
     },
     onError: (err) => {
       onNotify(err instanceof Error ? err.message : "Unable to delete product.");
-    },
-  });
-
-  const updateStockMutation = useMutation({
-    mutationFn: ({ id, nextStock }: { id: number | string; nextStock: number }) =>
-      updateAdminProduct(id, { stock: Math.max(0, Math.floor(nextStock)) }),
-    onSuccess: (updated) => {
-      setEditingStockId(null);
-      invalidateAll();
-      onNotify(`Stock for "${updated.name}" updated to ${updated.stock ?? 0}.`);
-    },
-    onError: (err) => {
-      onNotify(err instanceof Error ? err.message : "Unable to update stock.");
     },
   });
 
@@ -1087,102 +1072,23 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                         </div>
                       </div>
 
-                      {/* Right: Price + Stock Stepper + Active Badge + Row Actions */}
+                      {/* Right: Price + Stock Badge + Active Badge + Row Actions */}
                       <div className="flex flex-wrap items-center gap-2.5">
                         <span className="min-w-[85px] text-right text-sm font-extrabold text-[#123C70]">
                           {formatPrice(p.price)}
                         </span>
 
-                        {editingStockId === p.id ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              const nextVal = Number(draftStock);
-                              if (!Number.isFinite(nextVal) || nextVal < 0) {
-                                onNotify("Stock must be 0 or greater.");
-                                return;
-                              }
-                              updateStockMutation.mutate({ id: p.id, nextStock: nextVal });
-                            }}
-                            className="inline-flex items-center gap-1"
-                          >
-                            <input
-                              type="number"
-                              min="0"
-                              aria-label={`Set stock for ${p.name}`}
-                              value={draftStock}
-                              onChange={(e) => setDraftStock(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") setEditingStockId(null);
-                              }}
-                              autoFocus
-                              className="w-16 rounded-lg border border-[#123C70] px-2 py-1 text-xs font-semibold text-[#202B3C] focus:outline-none"
-                            />
-                            <button
-                              type="submit"
-                              disabled={updateStockMutation.isPending}
-                              className="rounded-md bg-[#123C70] px-2.5 py-1 text-[11px] font-semibold text-white"
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingStockId(null)}
-                              className="rounded-md border border-[#E5E9F0] px-2 py-1 text-[11px] font-semibold text-[#687386]"
-                            >
-                              Cancel
-                            </button>
-                          </form>
-                        ) : (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={updateStockMutation.isPending || (p.stock ?? 0) <= 0}
-                              onClick={() =>
-                                updateStockMutation.mutate({
-                                  id: p.id,
-                                  nextStock: Math.max(0, (p.stock ?? 0) - 1),
-                                })
-                              }
-                              aria-label={`Decrease stock for ${p.name}`}
-                              className="flex h-6 w-6 items-center justify-center rounded border border-[#E5E9F0] bg-white text-xs font-bold text-[#202B3C] hover:border-[#123C70] disabled:opacity-40"
-                            >
-                              −
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingStockId(p.id);
-                                setDraftStock(String(p.stock ?? 0));
-                              }}
-                              title="Click to type exact stock"
-                              aria-label={`Edit stock for ${p.name}`}
-                              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                                (p.stock ?? 0) === 0
-                                  ? "bg-red-100 text-red-800"
-                                  : lowStock
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-[#EAF5EF] text-[#16865B]"
-                              }`}
-                            >
-                              {p.stock ?? 0} units
-                            </button>
-                            <button
-                              type="button"
-                              disabled={updateStockMutation.isPending}
-                              onClick={() =>
-                                updateStockMutation.mutate({
-                                  id: p.id,
-                                  nextStock: (p.stock ?? 0) + 1,
-                                })
-                              }
-                              aria-label={`Increase stock for ${p.name}`}
-                              className="flex h-6 w-6 items-center justify-center rounded border border-[#E5E9F0] bg-white text-xs font-bold text-[#202B3C] hover:border-[#123C70] disabled:opacity-40"
-                            >
-                              +
-                            </button>
-                          </div>
-                        )}
+                        <span
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                            (p.stock ?? 0) === 0
+                              ? "bg-red-100 text-red-800"
+                              : lowStock
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-[#EAF5EF] text-[#16865B]"
+                          }`}
+                        >
+                          {p.stock ?? 0} units
+                        </span>
 
                         <button
                           type="button"
