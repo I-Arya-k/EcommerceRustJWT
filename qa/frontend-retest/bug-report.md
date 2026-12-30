@@ -31,6 +31,15 @@
 | BUG-006 | Searching by SKU shows no products in the list | Medium | Still open | [1](screenshots/TC-055-suggestions.png), [2](screenshots/TC-055-list.png) |
 | BUG-007 | Price filter accepts wrong prices | Low | Still open | [1](screenshots/TC-056-min-above-max.png), [2](screenshots/TC-056-negative-price.png) |
 | BUG-014 | Sold-out product comes back to the cart after a refresh (the message is fixed) | Medium | Partly fixed | [1](screenshots/TC-058-proceed.png), [2](screenshots/TC-058-after-refresh.png) |
+| BUG-034 | Media Library can't be opened on a phone | Medium | Fixed | [View](screenshots/TC-062-phone-media.png) |
+| BUG-035 | Unclear message when adding a product fails | Low | Still open | [View](screenshots/TC-063-backend-off.png) |
+| BUG-036 | User is signed out when the backend is down | Medium | Still open | [View](screenshots/TC-064-after-start.png) |
+| BUG-003 | Free delivery over Rs. 10,000 doesn't work | High | No longer applies (offer removed) | - |
+| BUG-009 | Saved products don't show in another browser | Medium | No longer applies (feature removed) | - |
+| BUG-010 | No message when posting an empty review | Low | No longer applies (feature removed) | - |
+| BUG-011 | Other customers can't see reviews | High | No longer applies (feature removed) | - |
+| BUG-019 | No payment steps when ordering with eSewa | Medium | No longer applies (feature removed) | - |
+| BUG-033 | New banners don't show for customers | Medium | No longer applies (feature removed) | - |
 
 ## New bugs
 

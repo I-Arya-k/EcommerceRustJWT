@@ -4,6 +4,25 @@
 - **Date:** 30 December 2026
 - **Environment:** Local, Docker backend, http://localhost:5173
 
+
+## Summary
+
+| Tests | Passed | Failed |
+|---|---|---|
+| 64 | 32 | 32 |
+
+| 36 old bugs | Count |
+|---|---|
+| Fixed | 6 |
+| Partly fixed | 4 |
+| Still open | 19 |
+| No longer applies | 6 |
+| Not retested | 1 |
+
+**New bugs:** 19 (6 High, 10 Medium, 3 Low)
+
+Details are in [bug-report.md](bug-report.md).
+
 ## Part 1: Register, login and logout
 
 **Result:** 5 passed, 1 failed
@@ -114,3 +133,39 @@ Test promo codes were added in the local database, because the Admin Panel has n
 | TC-056 | Typed wrong prices in the price filter | A message explains the wrong price | Fail (BUG-007) | [1](screenshots/TC-056-min-above-max.png), [2](screenshots/TC-056-negative-price.png) |
 | TC-057 | Compared 3 products and tried to add a 4th | Right details, and a message for the 4th | Pass | [1](screenshots/TC-057-limit-message.png), [2](screenshots/TC-057-compare.png) |
 | TC-058 | Tried to order a sold-out product from the cart | Cart says it's out of stock and removes it | Fail (BUG-014, BUG-046) | [1](screenshots/TC-058-cart.png), [2](screenshots/TC-058-proceed.png), [3](screenshots/TC-058-after-refresh.png) |
+
+
+## Part 8: Phone view and errors
+
+**Result:** 3 passed, 3 failed
+
+| Test code | What was done | Expected | Result | Evidence |
+|---|---|---|---|---|
+| TC-059 | Opened the homepage on a phone and chose Kitchen | Page goes to the Kitchen products | Fail (BUG-004) | [1](screenshots/TC-059-phone-home.png), [2](screenshots/TC-059-phone-kitchen.png) |
+| TC-060 | Opened a product on a phone | Everything can be read and used | Pass | [1](screenshots/TC-060-phone-product.png), [2](screenshots/TC-060-phone-buttons.png) |
+| TC-061 | Opened the cart on a phone | Everything fits | Pass | [1](screenshots/TC-061-phone-cart.png), [2](screenshots/TC-061-phone-total.png) |
+| TC-062 | Opened the Admin Panel on a phone | Media Library and Orders open | Pass (BUG-034 fixed) | [1](screenshots/TC-062-phone-products.png), [2](screenshots/TC-062-phone-menu.png), [3](screenshots/TC-062-phone-media.png), [4](screenshots/TC-062-phone-problem.png) |
+| TC-063 | Added a product with the backend off | A clear message shows | Fail (BUG-035) | [View](screenshots/TC-063-backend-off.png) |
+| TC-064 | Refreshed with the backend off, then started it | Customer is still signed in | Fail (BUG-036) | [1](screenshots/TC-064-backend-off.png), [2](screenshots/TC-064-after-start.png) |
+
+
+## UI review
+
+**Customer pages**
+- Sign Up opens with the Sign In password already filled in ([View](screenshots/UI-signup-prefilled.png)).
+- On a phone, Add to cart breaks into 3 lines and Buy now into 2 ([View](screenshots/TC-060-phone-buttons.png)).
+- On a phone, product names in the cart are cut off ([View](screenshots/TC-061-phone-cart.png)).
+- The 3 product pictures are the same photo ([View](screenshots/TC-060-phone-product.png)).
+- Error messages show a success tick ([View](screenshots/TC-063-backend-off.png)).
+- "Request failed (502)" could be simpler, such as "The store is not available right now" ([View](screenshots/TC-064-backend-off.png)).
+- Cancel Order does not ask "Are you sure?".
+- The cancel reason only shows after opening the order details ([View](screenshots/TC-036-customer-closed.png)).
+
+**Admin Panel**
+- A dropdown for Tax Type would be better than typing it ([View](screenshots/TC-029-edit-product.png)).
+- Apply Tax to All Products and deleting a tax rate do not ask "Are you sure?".
+- Technical text shows to the admin, such as `POST /admin/uploads` ([View](screenshots/TC-046-big-image.png)).
+- On a phone, the order cards are cluttered ([View](screenshots/TC-062-phone-problem.png)).
+- The CSV file has no tax details ([View](screenshots/TC-048-export-csv.png)).
+
+**Question for the developer:** Tax is calculated on the full price, before the promo discount. Is this correct?
