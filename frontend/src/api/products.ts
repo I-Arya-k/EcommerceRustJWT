@@ -1,4 +1,5 @@
 import type { Product } from "../types";
+import { parseProductDescription } from "../utils/productDetails";
 import { API_BASE_URL, apiFetch } from "./client";
 
 interface BackendProduct {
@@ -19,7 +20,15 @@ interface BackendProduct {
   review_count?: number | null;
   colorway?: string | null;
   specs?: string[] | null;
+  highlights?: string[] | null;
+  warranty?: string | null;
+  delivery_info?: string | null;
   created_at?: string | null;
+  tax_enabled?: boolean | null;
+  tax_rate_id?: string | null;
+  tax_type?: string | null;
+  tax_percentage?: number | string | null;
+  price_includes_tax?: boolean | null;
 }
 
 export interface ProductQueryParams {
@@ -44,6 +53,11 @@ export interface AdminProductInput {
   is_active?: boolean;
   image_url?: string;
   imageFile?: File | null;
+  tax_enabled?: boolean;
+  tax_rate_id?: string | null;
+  tax_type?: string;
+  tax_percentage?: number;
+  price_includes_tax?: boolean;
 }
 
 const svgFallback = (label: string, bg = "#F4F7FB"): string =>
@@ -79,12 +93,29 @@ export function normalizeProduct(raw: BackendProduct): Product {
       : undefined;
   const numericStock =
     raw.stock !== undefined && raw.stock !== null ? Number(raw.stock) : undefined;
+  const numericTaxPct =
+    raw.tax_percentage !== undefined && raw.tax_percentage !== null
+      ? Number(raw.tax_percentage)
+      : undefined;
+  const parsed = parseProductDescription(raw.description);
+  const specs =
+    Array.isArray(raw.specs) && raw.specs.length > 0
+      ? raw.specs
+      : parsed.specs.length > 0
+        ? parsed.specs
+        : undefined;
+  const highlights =
+    Array.isArray(raw.highlights) && raw.highlights.length > 0
+      ? raw.highlights
+      : parsed.highlights.length > 0
+        ? parsed.highlights
+        : undefined;
 
   return {
     id: raw.id,
     name: raw.name,
-    brand: raw.brand ?? undefined,
-    description: raw.description ?? "",
+    brand: raw.brand?.trim() || parsed.brand || undefined,
+    description: parsed.summary,
     price: Number.isFinite(numericPrice) ? numericPrice : 0,
     originalPrice:
       numericOriginal !== undefined && Number.isFinite(numericOriginal)
@@ -100,8 +131,19 @@ export function normalizeProduct(raw: BackendProduct): Product {
     rating: raw.rating ?? undefined,
     reviewCount: raw.review_count ?? undefined,
     colorway: raw.colorway ?? undefined,
-    specs: raw.specs ?? undefined,
+    specs,
+    highlights,
+    warranty: raw.warranty?.trim() || parsed.warranty || undefined,
+    deliveryInfo: raw.delivery_info?.trim() || parsed.deliveryInfo || undefined,
     createdAt: raw.created_at ?? undefined,
+    taxEnabled: raw.tax_enabled ?? undefined,
+    taxRateId: raw.tax_rate_id ?? undefined,
+    taxType: raw.tax_type ?? undefined,
+    taxPercentage:
+      numericTaxPct !== undefined && Number.isFinite(numericTaxPct)
+        ? numericTaxPct
+        : undefined,
+    priceIncludesTax: raw.price_includes_tax ?? undefined,
   };
 }
 
@@ -187,6 +229,19 @@ function buildAdminFormData(input: Partial<AdminProductInput>): FormData {
   if (input.description !== undefined) fd.append("description", input.description);
   if (input.sku !== undefined && input.sku.trim()) fd.append("sku", input.sku.trim());
   if (input.is_active !== undefined) fd.append("is_active", String(input.is_active));
+  if (input.tax_enabled !== undefined) fd.append("tax_enabled", String(input.tax_enabled));
+  if (input.tax_rate_id !== undefined && input.tax_rate_id !== null && input.tax_rate_id.trim()) {
+    fd.append("tax_rate_id", input.tax_rate_id.trim());
+  }
+  if (input.tax_type !== undefined && input.tax_type.trim()) {
+    fd.append("tax_type", input.tax_type.trim());
+  }
+  if (input.tax_percentage !== undefined) {
+    fd.append("tax_percentage", String(input.tax_percentage));
+  }
+  if (input.price_includes_tax !== undefined) {
+    fd.append("price_includes_tax", String(input.price_includes_tax));
+  }
   if (input.imageFile) fd.append("image", input.imageFile);
   return fd;
 }
@@ -210,6 +265,15 @@ export async function createAdminProduct(input: AdminProductInput): Promise<Prod
           sku: input.sku?.trim() || undefined,
           is_active: input.is_active ?? true,
           image_url: input.image_url?.trim() || undefined,
+          ...(input.tax_enabled !== undefined ? { tax_enabled: input.tax_enabled } : {}),
+          ...(input.tax_rate_id !== undefined ? { tax_rate_id: input.tax_rate_id } : {}),
+          ...(input.tax_type !== undefined && input.tax_type.trim()
+            ? { tax_type: input.tax_type.trim() }
+            : {}),
+          ...(input.tax_percentage !== undefined ? { tax_percentage: input.tax_percentage } : {}),
+          ...(input.price_includes_tax !== undefined
+            ? { price_includes_tax: input.price_includes_tax }
+            : {}),
         }),
       });
 
@@ -239,6 +303,13 @@ export async function updateAdminProduct(
           ...(input.sku !== undefined ? { sku: input.sku.trim() || undefined } : {}),
           ...(input.is_active !== undefined ? { is_active: input.is_active } : {}),
           ...(input.image_url !== undefined ? { image_url: input.image_url.trim() || undefined } : {}),
+          ...(input.tax_enabled !== undefined ? { tax_enabled: input.tax_enabled } : {}),
+          ...(input.tax_rate_id !== undefined ? { tax_rate_id: input.tax_rate_id } : {}),
+          ...(input.tax_type !== undefined ? { tax_type: input.tax_type.trim() || undefined } : {}),
+          ...(input.tax_percentage !== undefined ? { tax_percentage: input.tax_percentage } : {}),
+          ...(input.price_includes_tax !== undefined
+            ? { price_includes_tax: input.price_includes_tax }
+            : {}),
         }),
       });
 

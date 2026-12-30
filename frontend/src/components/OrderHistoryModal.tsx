@@ -435,6 +435,9 @@ export function OrderHistoryModal({
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eef3f9] bg-[#f9fbfd] px-4 py-2.5 text-xs">
                     <span className="text-[#5b6b80]">
                       Subtotal: {formatPrice(order.subtotal)}
+                      {order.taxAmount && order.taxAmount > 0
+                        ? ` | Tax: ${formatPrice(order.taxAmount)}`
+                        : ""}
                       {order.shippingAddress ? ` | Address: ${order.shippingAddress}` : ""}
                       {order.notes ? ` | ${order.notes}` : ""}
                     </span>

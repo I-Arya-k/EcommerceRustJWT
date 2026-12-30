@@ -11,6 +11,8 @@ const proxyRoutes = {
   "/cart": { target: backendTarget, changeOrigin: true },
   "/orders": { target: backendTarget, changeOrigin: true },
   "/admin": { target: backendTarget, changeOrigin: true },
+  "/tax": { target: backendTarget, changeOrigin: true },
+  "/api": { target: backendTarget, changeOrigin: true },
   "/health": { target: backendTarget, changeOrigin: true },
 };
 

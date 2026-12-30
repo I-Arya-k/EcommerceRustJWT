@@ -3,9 +3,8 @@ import { formatPrice } from "../format";
 import { useAuthStore } from "../store/authStore";
 import { DEFAULT_CART_NAME, selectCount, useCartStore } from "../store/cartStore";
 import { useOrderStore } from "../store/orderStore";
-import { useWishlistStore } from "../store/wishlistStore";
 import type { Product } from "../types";
-import { ArrowRightIcon, CartIcon, CategoryStickerIcon, CloseIcon, HeartIcon, SearchIcon, UserIcon } from "./Icons";
+import { ArrowRightIcon, CartIcon, CategoryStickerIcon, CloseIcon, SearchIcon, UserIcon } from "./Icons";
 
 interface HeaderProps {
   query: string;
@@ -17,7 +16,6 @@ interface HeaderProps {
   onQuickView?: (product: Product) => void;
   cartOpen: boolean;
   onCartClick: () => void;
-  onOpenWishlist?: () => void;
   onOpenOrders?: () => void;
   adminView?: boolean;
   onToggleAdmin?: () => void;
@@ -34,7 +32,6 @@ export function Header({
   onQuickView,
   cartOpen,
   onCartClick,
-  onOpenWishlist,
   onOpenOrders,
   adminView = false,
   onToggleAdmin,
@@ -42,7 +39,6 @@ export function Header({
 }: HeaderProps) {
   const count = useCartStore(selectCount);
   const cartName = useCartStore((s) => s.cartName);
-  const wishlistCount = useWishlistStore((s) => s.items.length);
   const orderCount = useOrderStore((s) => s.orders.length);
   const currentUser = useAuthStore((s) => s.currentUser);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
@@ -53,18 +49,88 @@ export function Header({
   const [hoveredDept, setHoveredDept] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [deptVisible, setDeptVisible] = useState(true);
+  const [followOffset, setFollowOffset] = useState<number | null>(null);
+  const [headerHeight, setHeaderHeight] = useState(64);
+  const [navHeight, setNavHeight] = useState(56);
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const stickyHeaderRef = useRef<HTMLDivElement>(null);
   const navWrapperRef = useRef<HTMLDivElement>(null);
+  const deptBarRef = useRef<HTMLDivElement>(null);
+  const lastScrollYRef = useRef(0);
+  const navHeightRef = useRef(56);
+  const revealedFromBelowRef = useRef(false);
 
   useEffect(() => {
-    const onScroll = () => {
-      setScrolled(window.scrollY > 12);
+    const syncHeights = () => {
+      if (stickyHeaderRef.current) {
+        const h = Math.floor(stickyHeaderRef.current.getBoundingClientRect().height);
+        if (h > 0) setHeaderHeight(h);
+      }
+      if (deptBarRef.current) {
+        const nh = Math.ceil(deptBarRef.current.getBoundingClientRect().height);
+        if (nh > 0) {
+          navHeightRef.current = nh;
+          setNavHeight(nh);
+        }
+      }
     };
+
+    const onScroll = () => {
+      const currentY = Math.max(0, window.scrollY);
+      const prevY = lastScrollYRef.current;
+      const delta = currentY - prevY;
+      const nh = Math.max(48, navHeightRef.current);
+
+      setScrolled(currentY > 12);
+
+      if (currentY <= 1) {
+        revealedFromBelowRef.current = false;
+        setFollowOffset(null);
+        setDeptVisible(true);
+      } else if (currentY < nh && !revealedFromBelowRef.current) {
+        if (delta < -2) {
+          revealedFromBelowRef.current = true;
+          setFollowOffset(null);
+          setDeptVisible(true);
+        } else {
+          setFollowOffset(-currentY);
+          setDeptVisible(true);
+        }
+      } else {
+        setFollowOffset(null);
+        if (delta > 2) {
+          revealedFromBelowRef.current = false;
+          setDeptVisible(false);
+          setHoveredDept(null);
+        } else if (delta < -2) {
+          revealedFromBelowRef.current = true;
+          setDeptVisible(true);
+        }
+      }
+
+      lastScrollYRef.current = currentY;
+    };
+
+    syncHeights();
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    window.addEventListener("resize", syncHeights, { passive: true });
+
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && stickyHeaderRef.current) {
+      ro = new ResizeObserver(syncHeights);
+      ro.observe(stickyHeaderRef.current);
+      if (deptBarRef.current) ro.observe(deptBarRef.current);
+    }
+
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", syncHeights);
+      ro?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -197,20 +263,18 @@ export function Header({
   };
 
   return (
-    <div
-      className={`sticky top-0 z-30 text-white transition-all duration-200 ${
-        scrolled
-          ? "bg-[#123C70]/85 shadow-md backdrop-blur-md"
-          : "bg-[#123C70] shadow-sm"
-      }`}
-    >
-      {/* Row 1: Brand + Search + Account / Wishlist / Cart */}
-      <header>
-        <div
-          className={`mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-2 gap-y-2.5 px-3.5 transition-all duration-200 sm:gap-x-5 sm:gap-y-3 sm:px-6 ${
-            scrolled ? "py-2 sm:py-2.5" : "py-2.5 sm:py-3"
-          }`}
-        >
+    <>
+      <div
+        ref={stickyHeaderRef}
+        className={`sticky top-0 z-30 text-white transition-colors duration-200 ${
+          scrolled
+            ? "bg-[#123C70]/85 shadow-md backdrop-blur-md"
+            : "bg-[#123C70] shadow-sm"
+        }`}
+      >
+        {/* Row 1: Brand + Search + Account / Cart */}
+        <header>
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-2 gap-y-2.5 px-3.5 py-2.5 sm:gap-x-5 sm:gap-y-3 sm:px-6">
           <div className="flex items-center gap-2 sm:gap-2.5">
             <button
               type="button"
@@ -362,25 +426,6 @@ export function Header({
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2">
-            {onOpenWishlist && (
-              <button
-                type="button"
-                onClick={onOpenWishlist}
-                aria-label={`Saved items (${wishlistCount})`}
-                className="hidden items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-white/90 transition hover:bg-white/10 hover:text-white sm:inline-flex"
-              >
-                <HeartIcon
-                  filled={wishlistCount > 0}
-                  className={`h-4 w-4 ${wishlistCount > 0 ? "text-[#F5B82E]" : "text-white/85"}`}
-                />
-                <span className="hidden lg:inline">Saved</span>
-                {wishlistCount > 0 && (
-                  <span className="rounded-full bg-[#F5B82E] px-1.5 py-0.5 text-[10px] font-bold text-[#202B3C]">
-                    {wishlistCount}
-                  </span>
-                )}
-              </button>
-            )}
 
             {currentUser ? (
               <div className="flex items-center gap-1 sm:gap-1.5">
@@ -392,7 +437,7 @@ export function Header({
                     {currentUser.name}
                   </span>
                 </div>
-                {onOpenOrders && (
+                {onOpenOrders && currentUser.role !== "admin" && (
                   <button
                     type="button"
                     onClick={onOpenOrders}
@@ -443,80 +488,171 @@ export function Header({
               </div>
             )}
 
-            <button
-              ref={cartButtonRef}
-              type="button"
-              onClick={onCartClick}
-              aria-expanded={cartOpen}
-              aria-controls="cart-drawer"
-              aria-label={cartAriaLabel}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B82E] px-2.5 py-1.5 text-xs font-bold text-[#202B3C] shadow-xs transition hover:bg-[#e5a920] sm:px-3 sm:py-2 sm:text-sm"
-            >
-              <CartIcon className="h-4 w-4 shrink-0" />
-              {cartName === DEFAULT_CART_NAME ? (
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#123C70] px-1.5 text-[11px] font-bold text-white"
-                >
-                  {count}
+            {currentUser?.role !== "admin" && (
+              <button
+                ref={cartButtonRef}
+                type="button"
+                onClick={onCartClick}
+                aria-expanded={cartOpen}
+                aria-controls="cart-drawer"
+                aria-label={cartAriaLabel}
+                className="inline-flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-white/10 sm:px-3 sm:text-sm"
+              >
+                <span className="relative inline-flex items-center justify-center">
+                  <CartIcon className="h-5 w-5 shrink-0" />
+                  {count > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -right-2 -top-2 inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-[5px] bg-[#D11A1A] px-1 text-[11px] font-bold leading-none text-white ring-2 ring-[#123C70]"
+                    >
+                      {count}
+                    </span>
+                  )}
                 </span>
-              ) : (
-                <span aria-hidden="true" className="max-w-[82px] truncate sm:max-w-[110px]">
-                  {cartName} ({count})
-                </span>
-              )}
-            </button>
+                {cartName !== DEFAULT_CART_NAME && (
+                  <span aria-hidden="true" className="max-w-[82px] truncate sm:max-w-[110px]">
+                    {cartName}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </header>
 
-      {/* Row 2: Deep Blue Department Navigation + Flipkart-Style Sticker Icons */}
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <nav
+          aria-label="Mobile departments"
+          className="border-t border-white/10 bg-[#0E315C] px-4 py-3 md:hidden"
+        >
+          <div className="flex flex-wrap gap-1.5">
+            {["", ...categories].map((c) => {
+              const active = category === c;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => {
+                    onCategoryChange(c);
+                    setMobileMenuOpen(false);
+                    showCatalog();
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? "bg-[#F5B82E] font-bold text-[#202B3C]"
+                      : "bg-white/10 text-white hover:bg-white/20"
+                  }`}
+                >
+                  <span
+                    className={`flex h-5 w-5 items-center justify-center rounded ${
+                      active ? "bg-white/90" : "bg-white/95"
+                    }`}
+                  >
+                    <CategoryStickerIcon category={c} active={false} className="h-3.5 w-3.5" />
+                  </span>
+                  <span>{c || "All Products"}</span>
+                </button>
+              );
+            })}
+          </div>
+          {currentUser && currentUser.role !== "admin" && onOpenOrders && (
+            <div className="mt-2.5 flex flex-wrap gap-2 border-t border-white/10 pt-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenOrders();
+                }}
+                className="rounded-md bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+              >
+                My Orders{orderCount > 0 ? ` (${orderCount})` : ""}
+              </button>
+            </div>
+          )}
+        </nav>
+      )}
+    </div>
+
+    {/* Row 2: Deep Blue Department Navigation (slides upward & clips at Row 1 edge on scroll down, slides back down on scroll up) */}
+    <div
+      className="hidden md:block"
+      style={{ height: navHeight }}
+    >
       <div
         ref={navWrapperRef}
         onMouseLeave={() => setHoveredDept(null)}
-        className={`relative hidden border-t border-white/10 transition-colors duration-200 md:block ${
-          scrolled ? "bg-[#0E315C]/75" : "bg-[#0E315C]"
+        style={{ top: headerHeight }}
+        className={`fixed inset-x-0 z-20 ${
+          deptVisible ? "pointer-events-auto" : "pointer-events-none"
         }`}
       >
-        <nav aria-label="Departments" className="mx-auto flex max-w-7xl items-center justify-between gap-3 overflow-x-auto px-4 py-1.5 sm:px-6 lg:gap-4">
-          {["", ...categories].map((c) => {
-            const active = category === c;
-            return (
-              <button
-                key={c}
-                type="button"
-                aria-pressed={active}
-                onMouseEnter={() => setHoveredDept(c || null)}
-                onFocus={() => setHoveredDept(c || null)}
-                onClick={() => {
-                  setHoveredDept(null);
-                  onCategoryChange(c);
-                  showCatalog();
-                }}
-                className={`group flex shrink-0 flex-col items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
-                  active
-                    ? "bg-white/10 text-[#F5B82E]"
-                    : "text-white/90 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <span
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg shadow-2xs transition group-hover:-translate-y-0.5 ${
-                    active
-                      ? "bg-[#F5B82E] ring-2 ring-[#F5B82E]/40"
-                      : "bg-white/95"
-                  }`}
-                >
-                  <CategoryStickerIcon category={c} active={active} className="h-[18px] w-[18px]" />
-                </span>
-                <span>{c || "All Products"}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <div className="overflow-hidden">
+          <div
+            ref={deptBarRef}
+            style={
+              followOffset !== null
+                ? { transform: `translate3d(0, ${followOffset}px, 0)` }
+                : undefined
+            }
+            className={`text-white will-change-transform ${
+              scrolled ? "bg-[#0E315C]/85 shadow-md backdrop-blur-md" : "bg-[#0E315C]"
+            } ${
+              followOffset === null
+                ? `transition-transform duration-300 ease-out ${
+                    deptVisible ? "translate-y-0" : "-translate-y-full"
+                  }`
+                : ""
+            }`}
+          >
+            <nav
+              aria-label="Departments"
+              className={`mx-auto flex max-w-7xl items-center overflow-x-auto px-4 py-1.5 sm:px-6 ${
+                categories.length >= 7
+                  ? "justify-between gap-3 lg:gap-4"
+                  : "justify-start gap-6 sm:gap-8"
+              }`}
+            >
+              {["", ...categories].map((c) => {
+                const active = category === c;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={active}
+                    onMouseEnter={() => setHoveredDept(c || null)}
+                    onFocus={() => setHoveredDept(c || null)}
+                    onClick={() => {
+                      setHoveredDept(null);
+                      onCategoryChange(c);
+                      showCatalog();
+                    }}
+                    className={`group flex shrink-0 flex-col items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
+                      active
+                        ? "bg-white/10 text-[#F5B82E]"
+                        : "text-white/90 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <span
+                      className={`flex h-7 w-7 items-center justify-center rounded-lg shadow-2xs transition group-hover:-translate-y-0.5 ${
+                        active
+                          ? "bg-[#F5B82E] ring-2 ring-[#F5B82E]/40"
+                          : "bg-white/95"
+                      }`}
+                    >
+                      <CategoryStickerIcon category={c} active={active} className="h-[18px] w-[18px]" />
+                    </span>
+                    <span>{c || "All Products"}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </div>
 
-        {/* Department Mega-Menu Preview */}
-        {hoveredDept && megaMenuProducts.length > 0 && (
-          <div className="absolute inset-x-0 top-full z-40 border-b border-[#E5E9F0] bg-white text-[#202B3C] shadow-xl">
+        {/* Department Mega-Menu Preview (outside overflow-hidden so it drops cleanly below Row 2) */}
+        {deptVisible && hoveredDept && megaMenuProducts.length > 0 && (
+          <div className="border-b border-[#E5E9F0] bg-white text-[#202B3C] shadow-xl">
             <div className="mx-auto max-w-7xl px-6 py-5">
               <div className="mb-3 flex items-center justify-between border-b border-[#E5E9F0] pb-2.5">
                 <div>
@@ -568,74 +704,7 @@ export function Header({
           </div>
         )}
       </div>
-
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <nav
-          aria-label="Mobile departments"
-          className="border-t border-white/10 bg-[#0E315C] px-4 py-3 md:hidden"
-        >
-          <div className="flex flex-wrap gap-1.5">
-            {["", ...categories].map((c) => {
-              const active = category === c;
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    onCategoryChange(c);
-                    setMobileMenuOpen(false);
-                    showCatalog();
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                    active
-                      ? "bg-[#F5B82E] font-bold text-[#202B3C]"
-                      : "bg-white/10 text-white hover:bg-white/20"
-                  }`}
-                >
-                  <span
-                    className={`flex h-5 w-5 items-center justify-center rounded ${
-                      active ? "bg-white/90" : "bg-white/95"
-                    }`}
-                  >
-                    <CategoryStickerIcon category={c} active={false} className="h-3.5 w-3.5" />
-                  </span>
-                  <span>{c || "All Products"}</span>
-                </button>
-              );
-            })}
-          </div>
-          {(onOpenWishlist || (currentUser && onOpenOrders)) && (
-            <div className="mt-2.5 flex flex-wrap gap-2 border-t border-white/10 pt-2.5">
-              {onOpenWishlist && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenWishlist();
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
-                >
-                  <HeartIcon filled={wishlistCount > 0} className="h-3.5 w-3.5 text-[#F5B82E]" />
-                  <span>Saved ({wishlistCount})</span>
-                </button>
-              )}
-              {currentUser && onOpenOrders && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenOrders();
-                  }}
-                  className="rounded-md bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
-                >
-                  My Orders{orderCount > 0 ? ` (${orderCount})` : ""}
-                </button>
-              )}
-            </div>
-          )}
-        </nav>
-      )}
     </div>
+    </>
   );
 }

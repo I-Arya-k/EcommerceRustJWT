@@ -1,16 +1,14 @@
 import { formatPrice } from "../format";
 import { getMaxCartQuantity, useCartStore } from "../store/cartStore";
 import { useCompareStore } from "../store/compareStore";
-import { useWishlistStore } from "../store/wishlistStore";
 import type { Product } from "../types";
 import { getEntityHighlight } from "../utils/entityHighlights";
-import { CartIcon, HeartIcon, StarIcon } from "./Icons";
+import { CartIcon, StarIcon } from "./Icons";
 
 interface ProductCardProps {
   product: Product;
   onAddToCart: (product: Product) => void;
   onQuickView: (product: Product) => void;
-  onToggleWishlist?: (product: Product) => void;
   onNotify?: (message: string) => void;
   /**
    * "catalog" renders semantic <article> + canonical "Add <name> to cart" label.
@@ -26,7 +24,6 @@ export function ProductCard({
   product,
   onAddToCart,
   onQuickView,
-  onToggleWishlist,
   onNotify,
   variant = "catalog",
   listItemClassName = "",
@@ -36,10 +33,6 @@ export function ProductCard({
     (s) => s.items.find((i) => String(i.id) === String(product.id))?.quantity ?? 0,
   );
   const decrease = useCartStore((s) => s.decrease);
-  const isSaved = useWishlistStore((s) =>
-    s.items.some((i) => String(i.id) === String(product.id)),
-  );
-  const toggleWishlist = useWishlistStore((s) => s.toggleItem);
   const isComparing = useCompareStore((s) =>
     s.compareIds.includes(String(product.id)),
   );
@@ -85,14 +78,6 @@ export function ProductCard({
     variant === "catalog"
       ? `Quick view ${product.name}`
       : `View details of ${product.name}`;
-  const saveAriaLabel =
-    variant === "catalog"
-      ? isSaved
-        ? `Remove ${product.name} from saved`
-        : `Save ${product.name}`
-      : isSaved
-        ? `Unbookmark ${product.name}`
-        : `Bookmark ${product.name}`;
 
   const categoryTint = getEntityHighlight(product.category);
 
@@ -160,24 +145,6 @@ export function ProductCard({
                 {isComparing ? "Comparing" : "Compare"}
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => {
-                if (onToggleWishlist) {
-                  onToggleWishlist(product);
-                } else {
-                  toggleWishlist(product);
-                }
-              }}
-              aria-label={saveAriaLabel}
-              aria-pressed={isSaved}
-              className={`flex h-7 w-7 items-center justify-center rounded-full border border-[#E5E9F0] bg-white/95 transition hover:border-rose-300 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-[#123C70] ${
-                isSaved ? "text-rose-600" : "text-[#687386]"
-              }`}
-            >
-              <HeartIcon filled={isSaved} className="h-3.5 w-3.5" />
-            </button>
           </div>
 
           <button
@@ -214,7 +181,7 @@ export function ProductCard({
 
           <h3
             id={headingId}
-            className="mt-1.5 min-h-[2.25rem] text-xs font-semibold leading-snug text-[#202B3C] sm:mt-2 sm:min-h-[2.5rem] sm:text-sm"
+            className="mt-1.5 min-h-[2.5rem] text-sm font-bold leading-snug text-[#202B3C] sm:mt-2 sm:min-h-[2.75rem] sm:text-[15px]"
           >
             <button
               type="button"
@@ -238,7 +205,7 @@ export function ProductCard({
           <div className="mt-auto border-t border-[#F5F7FA] pt-2.5 sm:pt-3">
             <div className="flex items-end justify-between gap-2">
               <div className="min-w-0">
-                <div className="flex flex-wrap items-baseline gap-1 sm:gap-1.5">
+                    <div className="flex flex-wrap items-baseline gap-1 sm:gap-1.5">
                   <span className="text-sm font-bold tracking-tight text-[#202B3C] sm:text-base">
                     {formatPrice(product.price)}
                   </span>
@@ -248,6 +215,13 @@ export function ProductCard({
                     </span>
                   )}
                 </div>
+                {product.taxEnabled && product.taxPercentage !== undefined && (
+                  <p className="mt-0.5 text-[10px] font-medium text-[#687386]">
+                    {product.priceIncludesTax
+                      ? `Incl. ${product.taxPercentage}% ${product.taxType ?? "VAT"}`
+                      : `+${product.taxPercentage}% ${product.taxType ?? "VAT"}`}
+                  </p>
+                )}
 
                 {typeof product.stock === "number" && (
                   <p

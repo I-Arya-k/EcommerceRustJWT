@@ -18,11 +18,19 @@ interface RawOrderItem {
   category?: string | null;
   sku?: string | null;
   stock?: number | string | null;
+  tax_enabled?: boolean | null;
+  tax_name?: string | null;
+  tax_rate?: number | string | null;
+  price_includes_tax?: boolean | null;
+  subtotal?: number | string | null;
+  tax_amount?: number | string | null;
 }
 
 interface RawStatusHistoryEntry {
   id?: string;
   status?: string;
+  new_status?: string;
+  old_status?: string | null;
   note?: string | null;
   changed_by?: string | null;
   created_at?: string;
@@ -42,15 +50,21 @@ interface RawOrder {
     email?: string | null;
   } | null;
   status?: string;
+  payment_method?: string | null;
   shipping_address?: string | null;
   shippingAddress?: string | null;
   notes?: string | null;
   subtotal?: number | string;
+  subtotal_amount?: number | string | null;
+  tax_amount?: number | string | null;
+  delivery_fee?: number | string | null;
   shipping_fee?: number | string | null;
   shipping?: number | string | null;
   discount?: number | string | null;
+  discount_amount?: number | string | null;
   promo_code?: string | null;
   total?: number | string;
+  total_amount?: number | string | null;
   created_at?: string;
   createdAt?: string;
   updated_at?: string;
@@ -115,6 +129,23 @@ function normalizeOrderItem(raw: RawOrderItem): CartItem {
       ? Number(rawStock)
       : undefined;
 
+  const itemSubtotal =
+    raw.subtotal !== undefined && raw.subtotal !== null && Number.isFinite(Number(raw.subtotal))
+      ? Number(raw.subtotal)
+      : undefined;
+  const taxRate =
+    raw.tax_rate !== undefined && raw.tax_rate !== null && Number.isFinite(Number(raw.tax_rate))
+      ? Number(raw.tax_rate)
+      : undefined;
+  const taxAmount =
+    raw.tax_amount !== undefined && raw.tax_amount !== null && Number.isFinite(Number(raw.tax_amount))
+      ? Number(raw.tax_amount)
+      : undefined;
+  const lineTotal =
+    raw.line_total !== undefined && raw.line_total !== null && Number.isFinite(Number(raw.line_total))
+      ? Number(raw.line_total)
+      : undefined;
+
   return {
     id: productId,
     itemId: raw.id ?? raw.item_id,
@@ -128,6 +159,17 @@ function normalizeOrderItem(raw: RawOrderItem): CartItem {
     image: resolved || fallback,
     fallbackImage: fallback,
     quantity: Math.max(1, Math.floor(Number(raw.quantity ?? 1) || 1)),
+    ...(itemSubtotal !== undefined ? { subtotal: itemSubtotal } : {}),
+    ...(raw.tax_enabled !== undefined && raw.tax_enabled !== null
+      ? { taxEnabled: raw.tax_enabled }
+      : {}),
+    ...(raw.tax_name ? { taxName: raw.tax_name } : {}),
+    ...(taxRate !== undefined ? { taxRate } : {}),
+    ...(raw.price_includes_tax !== undefined && raw.price_includes_tax !== null
+      ? { priceIncludesTax: raw.price_includes_tax }
+      : {}),
+    ...(taxAmount !== undefined ? { taxAmount } : {}),
+    ...(lineTotal !== undefined ? { lineTotal } : {}),
   };
 }
 
@@ -135,7 +177,7 @@ function normalizeStatusHistory(entries?: RawStatusHistoryEntry[] | null): Order
   if (!Array.isArray(entries)) return [];
   return entries.map((entry) => ({
     id: entry.id ? String(entry.id) : undefined,
-    status: normalizeOrderStatus(entry.status),
+    status: normalizeOrderStatus(entry.new_status ?? entry.status),
     note: entry.note ?? null,
     changedBy: entry.changed_by ?? null,
     createdAt: entry.created_at ?? entry.createdAt ?? new Date().toISOString(),
@@ -145,17 +187,37 @@ function normalizeStatusHistory(entries?: RawStatusHistoryEntry[] | null): Order
 export function normalizeOrder(raw: RawOrder): PurchaseOrder {
   const items = Array.isArray(raw.items) ? raw.items.map(normalizeOrderItem) : [];
   const computedSubtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const subtotal = Number(raw.subtotal ?? computedSubtotal);
-  const shipping = Number(raw.shipping_fee ?? raw.shipping ?? 0);
+  const subtotal = Number(raw.subtotal_amount ?? raw.subtotal ?? computedSubtotal);
+  const taxAmountRaw =
+    raw.tax_amount !== undefined && raw.tax_amount !== null ? Number(raw.tax_amount) : undefined;
+  const taxAmount =
+    taxAmountRaw !== undefined && Number.isFinite(taxAmountRaw) ? taxAmountRaw : undefined;
+  const rawDiscount = raw.discount_amount ?? raw.discount;
   const discount =
-    raw.discount !== undefined && raw.discount !== null ? Number(raw.discount) : undefined;
-  const total = Number(raw.total ?? Math.max(0, subtotal - (discount ?? 0)) + shipping);
+    rawDiscount !== undefined && rawDiscount !== null ? Number(rawDiscount) : undefined;
+  const explicitShipping = raw.delivery_fee ?? raw.shipping_fee ?? raw.shipping;
+  const rawTotal = raw.total_amount ?? raw.total;
+  const parsedTotal = rawTotal !== undefined && rawTotal !== null ? Number(rawTotal) : undefined;
+  const shipping =
+    explicitShipping !== undefined && explicitShipping !== null
+      ? Number(explicitShipping)
+      : parsedTotal !== undefined && Number.isFinite(parsedTotal)
+        ? Math.max(0, parsedTotal - Math.max(0, subtotal + (taxAmount ?? 0) - (discount ?? 0)))
+        : 0;
+  const total =
+    parsedTotal !== undefined && Number.isFinite(parsedTotal)
+      ? parsedTotal
+      : Math.max(0, subtotal + (taxAmount ?? 0) - (discount ?? 0)) + shipping;
   const status = normalizeOrderStatus(raw.status);
   const statusHistory = normalizeStatusHistory(raw.status_history ?? raw.history);
   const cancelledNote =
     status === "cancelled"
       ? [...statusHistory].reverse().find((h) => h.status === "cancelled" && h.note)?.note ??
         undefined
+      : undefined;
+  const normalizedPaymentMethod =
+    raw.payment_method && raw.payment_method.toUpperCase() === "COD"
+      ? "Cash on Delivery"
       : undefined;
 
   return {
@@ -164,6 +226,7 @@ export function normalizeOrder(raw: RawOrder): PurchaseOrder {
     cartName: "Order",
     items,
     subtotal: Number.isFinite(subtotal) ? subtotal : computedSubtotal,
+    ...(taxAmount !== undefined ? { taxAmount } : {}),
     ...(discount !== undefined && Number.isFinite(discount) && discount > 0
       ? { discount, promoCode: raw.promo_code ?? undefined }
       : {}),
@@ -175,6 +238,7 @@ export function normalizeOrder(raw: RawOrder): PurchaseOrder {
     rejectionReason: cancelledNote,
     shippingAddress: raw.shipping_address ?? raw.shippingAddress ?? undefined,
     notes: raw.notes ?? undefined,
+    ...(normalizedPaymentMethod ? { paymentMethod: normalizedPaymentMethod } : {}),
     userId: raw.user_id ?? raw.user?.id,
     userName: raw.user_name ?? raw.user?.name ?? undefined,
     userEmail:

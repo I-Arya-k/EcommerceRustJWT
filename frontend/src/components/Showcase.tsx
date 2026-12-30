@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { formatPrice } from "../format";
 import { getMaxCartQuantity } from "../store/cartStore";
-import { usePromoStore } from "../store/promoStore";
 import type { Product } from "../types";
 import { getEntityHighlight } from "../utils/entityHighlights";
 import { ArrowRightIcon } from "./Icons";
@@ -107,8 +106,6 @@ interface ShowcaseProps {
   onApplyBudget?: (min: string, max: string) => void;
   onQuickView: (product: Product) => void;
   onAddToCart: (product: Product) => void;
-  onToggleWishlist?: (product: Product) => void;
-  onNotify?: (message: string) => void;
 }
 
 export function Showcase({
@@ -117,16 +114,9 @@ export function Showcase({
   onApplyBudget,
   onQuickView,
   onAddToCart,
-  onToggleWishlist,
-  onNotify,
 }: ShowcaseProps) {
   const [dealsTab, setDealsTab] = useState<string>("All");
   const trendingTrackRef = useRef<HTMLUListElement>(null);
-
-  const promos = usePromoStore((s) => s.promos);
-  const collectedCode = usePromoStore((s) => s.collectedCode);
-  const collectPromo = usePromoStore((s) => s.collectPromo);
-  const activePromo = promos.find((p) => p.isActive);
 
   const categories = useMemo(
     () => Array.from(new Set(products.map((p) => p.category).filter(Boolean))),
@@ -236,14 +226,6 @@ export function Showcase({
     });
   };
 
-  const handleCollectHomePromo = (code: string) => {
-    collectPromo(code);
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(code).catch(() => {});
-    }
-    onNotify?.(`Promo ${code} collected! It will auto-fill in your cart.`);
-  };
-
   return (
     <div className="min-w-0 space-y-8 sm:space-y-12">
       {/* C. Explore Categories: Top 2 Wide Editorial Feature Tiles + Grid Below */}
@@ -351,26 +333,6 @@ export function Showcase({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {activePromo && (
-                <div className="flex items-center gap-2 rounded-lg border border-[#CCE7D8] bg-white px-3 py-1.5 text-xs">
-                  <span className="font-bold text-[#16865B]">{activePromo.code}</span>
-                  <span className="hidden text-[#687386] sm:inline">
-                    ({activePromo.description})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCollectHomePromo(activePromo.code)}
-                    className={`rounded-md px-2.5 py-0.5 text-[11px] font-bold transition ${
-                      collectedCode === activePromo.code
-                        ? "bg-[#EAF5EF] text-[#16865B]"
-                        : "bg-[#16865B] text-white hover:bg-[#126b48]"
-                    }`}
-                  >
-                    {collectedCode === activePromo.code ? "Collected" : "Collect"}
-                  </button>
-                </div>
-              )}
-
               <button
                 type="button"
                 onClick={() => jumpToCatalog(dealsTab === "All" ? "" : dealsTab)}
@@ -412,7 +374,6 @@ export function Showcase({
                 variant="showcase"
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
-                onToggleWishlist={onToggleWishlist}
               />
             ))}
           </ul>
@@ -499,7 +460,6 @@ export function Showcase({
                 rankBadge={`#${index + 1} Pick`}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
-                onToggleWishlist={onToggleWishlist}
               />
             ))}
           </ul>
@@ -553,7 +513,6 @@ export function Showcase({
                 listItemClassName="w-[172px] shrink-0 snap-start sm:w-[275px]"
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
-                onToggleWishlist={onToggleWishlist}
               />
             ))}
           </ul>
@@ -787,7 +746,6 @@ export function Showcase({
                 variant="showcase"
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
-                onToggleWishlist={onToggleWishlist}
               />
             ))}
           </ul>

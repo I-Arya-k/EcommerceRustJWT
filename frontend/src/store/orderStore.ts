@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import type { PaginationMeta } from "../api/admin";
 import {
+  checkoutOrderApi,
+  type CheckoutOrderInput,
+} from "../api/checkout";
+import {
   cancelOrderApi,
   createOrderApi,
   deleteAdminOrderItemApi,
@@ -41,6 +45,7 @@ interface OrderState {
   fetchMyOrders: (query?: OrderListQuery) => Promise<void>;
   fetchMyOrderDetail: (orderId: string) => Promise<PurchaseOrder>;
   placeOrder: (input: { shipping_address: string; notes?: string }) => Promise<PurchaseOrder>;
+  checkoutOrder: (input: CheckoutOrderInput) => Promise<PurchaseOrder>;
   cancelMyOrder: (orderId: string) => Promise<PurchaseOrder>;
 
   fetchAdminOrders: (query?: AdminOrderListQuery) => Promise<void>;
@@ -129,6 +134,15 @@ export const useOrderStore = create<OrderState>((set, get) => ({
 
   placeOrder: async (input) => {
     const created = await createOrderApi(input);
+    set((state) => ({
+      orders: [created, ...state.orders.filter((o) => o.id !== created.id)],
+      orderDetails: { ...state.orderDetails, [created.id]: created },
+    }));
+    return created;
+  },
+
+  checkoutOrder: async (input) => {
+    const created = await checkoutOrderApi(input);
     set((state) => ({
       orders: [created, ...state.orders.filter((o) => o.id !== created.id)],
       orderDetails: { ...state.orderDetails, [created.id]: created },
