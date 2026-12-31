@@ -170,10 +170,11 @@ export function CartDrawer({
 
   const effectiveSubtotal = checkoutSummary?.subtotalAmount ?? serverSubtotal ?? total;
   const effectiveTaxAmount = checkoutSummary?.taxAmount ?? serverTaxAmount ?? 0;
-  const shippingCost =
-    checkoutSummary && (deliveryLocation?.addressId || checkoutSummary.deliveryFee > 0)
+  const shippingCost = deliveryLocation
+    ? deliveryLocation.addressId && checkoutSummary
       ? checkoutSummary.deliveryFee
-      : fallbackDeliveryFee;
+      : fallbackDeliveryFee
+    : 0;
   const discountAmount = checkoutSummary?.discountAmount ?? appliedPromo?.discountAmount ?? 0;
   const hasInclusiveTax =
     effectiveTaxAmount === 0 &&
@@ -190,7 +191,7 @@ export function CartDrawer({
 
   const preShippingTotal = serverTotal ?? effectiveSubtotal + effectiveTaxAmount;
   const payableTotal =
-    checkoutSummary && checkoutSummary.totalAmount > 0 && (deliveryLocation?.addressId || checkoutSummary.deliveryFee > 0)
+    checkoutSummary && checkoutSummary.totalAmount > 0 && deliveryLocation?.addressId
       ? checkoutSummary.totalAmount
       : Math.max(0, preShippingTotal - discountAmount) + shippingCost;
 
@@ -398,24 +399,20 @@ export function CartDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex justify-end bg-[#12233a]/45 backdrop-blur-xs"
+      className="fixed inset-0 z-40 overflow-y-auto bg-[#F5F7FA]"
       role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
       <aside
         id="cart-drawer"
         aria-label="Shopping cart"
-        className={`flex h-full w-full flex-col border-l border-[#E5E9F0] bg-[#F5F7FA] shadow-2xl ${
-          !placedOrder && items.length > 0 ? "max-w-4xl" : "max-w-md bg-white"
-        }`}
+        className="flex min-h-full w-full flex-col bg-[#F5F7FA]"
       >
-        <div className="border-b border-[#e3e9f0] bg-white px-5 py-4">
-          <div className="flex items-start justify-between gap-3">
+        {/* Clean Full-Width Deep Blue Checkout Bar */}
+        <div className="sticky top-0 z-20 bg-[#123C70] text-white shadow-sm">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
             <div className="min-w-0 flex-1">
               {editingName ? (
-                <form onSubmit={handleSaveName} className="flex items-center gap-2">
+                <form onSubmit={handleSaveName} className="flex max-w-sm items-center gap-2">
                   <label htmlFor="cart-name-input" className="sr-only">
                     Cart name
                   </label>
@@ -427,22 +424,20 @@ export function CartDrawer({
                     onChange={(e) => setDraftName(e.target.value)}
                     placeholder="Name your cart"
                     autoFocus
-                    className="w-full rounded-lg border border-[#c9d8e8] bg-[#ffffff] px-2.5 py-1 text-sm font-semibold text-[#12233a] focus:border-[#12233a] focus:outline-none"
+                    className="w-full rounded-lg border border-white/25 bg-white px-3 py-1.5 text-sm font-semibold text-[#12233a] focus:outline-none"
                   />
                   <button
                     type="submit"
-                    className="rounded-full bg-[#0072bc] px-3 py-1 text-xs font-semibold text-white hover:bg-[#0072bc]"
+                    className="rounded-lg bg-[#F5B82E] px-3 py-1.5 text-xs font-bold text-[#202B3C] hover:bg-[#e5a920]"
                   >
                     Save
                   </button>
                 </form>
               ) : (
-                <div className="flex items-center gap-2">
-                  <h2 className="truncate text-lg font-bold tracking-tight text-[#12233a]">
-                    <span aria-hidden="true" className="mr-1.5">
-                      <CartIcon className="h-6 w-6" />
-                    </span>
-                    {cartName}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="inline-flex items-center gap-2 truncate text-lg font-extrabold tracking-tight text-white">
+                    <CartIcon className="h-5 w-5 shrink-0 text-[#F5B82E]" />
+                    <span>{cartName}</span>
                   </h2>
                   <button
                     type="button"
@@ -450,22 +445,22 @@ export function CartDrawer({
                       setDraftName(cartName);
                       setEditingName(true);
                     }}
-                    className="shrink-0 rounded-full border border-[#d5dfea] px-2 py-0.5 text-[11px] font-semibold text-[#5b6b80] transition hover:border-[#12233a] hover:text-[#12233a]"
+                    className="shrink-0 rounded-md border border-white/25 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-white/20"
                   >
                     Rename
                   </button>
+                  <span className="hidden text-xs text-white/75 sm:inline">
+                    &middot;{" "}
+                    {currentUser ? (
+                      <>
+                        Signed in as <strong className="font-semibold text-white">{currentUser.name}</strong>
+                      </>
+                    ) : (
+                      "Guest checkout (sign in required to place order)"
+                    )}
+                  </span>
                 </div>
               )}
-
-              <p className="mt-0.5 text-xs text-[#5b6b80]">
-                {currentUser ? (
-                  <>
-                    Signed in as <span className="font-semibold text-[#12233a]">{currentUser.name}</span>
-                  </>
-                ) : (
-                  "Guest cart (sign in required to buy)"
-                )}
-              </p>
             </div>
 
             <button
@@ -473,32 +468,42 @@ export function CartDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close cart"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#d5dfea] px-3 py-1.5 text-xs font-semibold text-[#12233a] transition hover:bg-[#f4f7fb] focus-visible:outline-2 focus-visible:outline-[#12233a]"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-[#F5B82E]"
             >
               <CloseIcon className="h-3.5 w-3.5" />
               <span>Close</span>
             </button>
           </div>
+
+          {/* Slim Delivery Status Strip */}
+          <div className="border-t border-white/10 bg-[#0E315C] px-4 py-2 sm:px-6">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 text-xs text-white/90">
+              <span>
+                {items.length === 0
+                  ? "Add items and enter your delivery details to calculate shipping."
+                  : deliveryLocation
+                    ? `Delivery to ${deliveryLocation.label} (${deliveryLocation.distanceKm} km from hub): ${formatPrice(shippingCost)}`
+                    : "Choose your region, city, and area below to calculate your delivery fee."}
+              </span>
+              {!placedOrder && items.length > 0 && (
+                <span className="font-semibold text-[#F5B82E]">
+                  {items.reduce((sum, i) => sum + i.quantity, 0)}{" "}
+                  {items.reduce((sum, i) => sum + i.quantity, 0) === 1 ? "item" : "items"} &middot;{" "}
+                  Cash on Delivery (COD)
+                </span>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Delivery Status Strip */}
-        <div className="border-b border-[#E5E9F0] bg-white px-5 py-2.5">
-          <p className="text-xs font-medium text-[#475569]">
-            {items.length === 0
-              ? "Add items and fill in your delivery details to calculate the delivery fee."
-              : deliveryLocation
-                ? `Delivery to ${deliveryLocation.label} (${deliveryLocation.distanceKm} km from hub): ${formatPrice(shippingCost)}`
-                : "Choose your region, city, and area below to calculate your delivery fee."}
-          </p>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+        {/* Centered Single-Page Workspace */}
+        <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-12 sm:px-6 sm:py-8">
           {placedOrder ? (
-            <div className="rounded-2xl border border-[#D8E5DA] bg-white p-5 text-center shadow-xs">
-              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#215C44] text-white">
-                <CheckIcon className="h-5 w-5" />
+            <div className="mx-auto max-w-2xl rounded-2xl border border-[#D8E5DA] bg-white p-6 text-center shadow-xs sm:p-8">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#16865B] text-white">
+                <CheckIcon className="h-6 w-6" />
               </div>
-              <h3 className="mt-4 text-lg font-bold text-[#12233a]">Order Confirmed</h3>
+              <h3 className="mt-4 text-xl font-bold text-[#12233a]">Order Confirmed</h3>
               <p className="mt-1 text-sm text-[#4f5f75]">
                 Reference <span className="font-semibold text-[#12233a]">{placedOrder.id}</span> for{" "}
                 <span className="font-semibold text-[#12233a]">{placedOrder.cartName}</span> has been registered for{" "}
@@ -507,7 +512,7 @@ export function CartDrawer({
 
               <OrderFulfillmentTracker order={placedOrder} variant="detailed" />
 
-              <div className="mt-4 rounded-xl border border-[#E5E9F0] bg-[#F8FAFC] p-4 text-left text-xs">
+              <div className="mt-5 rounded-xl border border-[#E5E9F0] bg-[#F8FAFC] p-4 text-left text-xs">
                 <div className="flex items-center justify-between border-b border-[#E5E9F0] pb-2">
                   <span className="font-bold text-[#12233a]">Receipt Summary</span>
                   <span className="rounded bg-[#EEF5FC] px-2 py-0.5 text-[10px] font-bold text-[#123C70]">
@@ -557,11 +562,11 @@ export function CartDrawer({
                 </div>
               </div>
 
-              <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <div className="mt-6 flex flex-wrap justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setReceiptOrder(placedOrder)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#c9d8e8] bg-white px-4 py-2.5 text-xs font-semibold text-[#12233a] transition hover:border-[#0072bc]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#c9d8e8] bg-white px-4 py-2.5 text-xs font-semibold text-[#12233a] transition hover:border-[#123C70]"
                 >
                   <PrinterIcon className="h-3.5 w-3.5" />
                   <span>View Receipt</span>
@@ -574,7 +579,7 @@ export function CartDrawer({
                       onClose();
                       onViewHistory();
                     }}
-                    className="rounded-full border border-[#0072bc] bg-white px-5 py-2.5 text-xs font-semibold text-[#0072bc] transition hover:bg-[#eef6fc]"
+                    className="rounded-lg border border-[#123C70] bg-white px-5 py-2.5 text-xs font-semibold text-[#123C70] transition hover:bg-[#EEF5FC]"
                   >
                     View Order History
                   </button>
@@ -585,97 +590,120 @@ export function CartDrawer({
                     setPlacedOrder(null);
                     onClose();
                   }}
-                  className="rounded-full bg-[#0072bc] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0b4f99]"
+                  className="rounded-lg bg-[#123C70] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0E315C]"
                 >
                   Continue Shopping
                 </button>
               </div>
             </div>
           ) : items.length === 0 ? (
-            <EmptyState
-              title="Your cart is empty"
-              description="Add a product from the catalog to get started."
-            />
+            <div className="mx-auto max-w-lg rounded-2xl border border-[#E5E9F0] bg-white p-8 shadow-xs">
+              <EmptyState
+                title="Your cart is empty"
+                description="Add a product from the catalog to get started."
+                action={
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-lg bg-[#123C70] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0E315C]"
+                  >
+                    Continue Shopping
+                  </button>
+                }
+              />
+            </div>
           ) : (
-            <ul className="space-y-3">
-              {items.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-center gap-3.5 rounded-2xl border border-[#e3e9f0] bg-white p-3"
-                >
-                  <img
-                    src={item.image}
-                    alt={item.name}
-                    onError={(e) => {
-                      if (item.fallbackImage && e.currentTarget.src !== item.fallbackImage) {
-                        e.currentTarget.src = item.fallbackImage;
-                      }
-                    }}
-                    className="h-16 w-20 shrink-0 rounded-xl bg-[#f4f7fb] object-cover"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-[#12233a]">{item.name}</p>
-                    <p className="text-xs text-[#66768c]">{item.colorway ?? item.category}</p>
-                    <p className="mt-1 text-sm font-semibold text-[#12233a]">
-                      {formatPrice(item.lineTotal ?? item.price * item.quantity)}
-                      {item.taxEnabled && item.taxRate !== undefined && (
-                        <span className="ml-2 text-[10px] font-medium text-[#687386]">
-                          ({item.taxName ?? "Tax"} {item.taxRate}%
-                          {item.priceIncludesTax ? " incl." : ""})
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        className={iconBtn}
-                        onClick={() => decrease(item.id)}
-                        aria-label={`Decrease quantity of ${item.name}`}
-                      >
-                        −
-                      </button>
-                      <span
-                        aria-label={`Quantity of ${item.name}`}
-                        className="w-6 text-center text-xs font-bold text-[#12233a]"
-                      >
-                        {item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        className={iconBtn}
-                        disabled={
-                          item.quantity >=
-                          getMaxCartQuantity({
-                            stock:
-                              products.find((p) => p.id === item.id)?.stock ?? item.stock,
-                          })
-                        }
-                        onClick={() => increase(item.id)}
-                        aria-label={`Increase quantity of ${item.name}`}
-                      >
-                        +
-                      </button>
-                    </div>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.45fr)_380px] lg:items-start">
+              {/* Left Column: Items + Delivery Information + Delivery Note */}
+              <div className="space-y-5">
+                <div className="rounded-xl border border-[#E5E9F0] bg-white p-4 sm:p-5">
+                  <div className="mb-3 flex items-center justify-between border-b border-[#F1F5F9] pb-2.5">
+                    <h3 className="text-sm font-bold text-[#202B3C]">
+                      Cart Items ({items.reduce((sum, i) => sum + i.quantity, 0)})
+                    </h3>
                     <button
                       type="button"
-                      onClick={() => removeItem(item.id)}
-                      aria-label={`Remove ${item.name} from cart`}
-                      className="text-[11px] font-semibold text-[#A13B28] hover:underline focus-visible:outline-2 focus-visible:outline-[#A13B28]"
+                      onClick={() => clear()}
+                      className="text-xs font-semibold text-[#687386] transition hover:text-[#B42318]"
                     >
-                      Remove
+                      Clear cart
                     </button>
                   </div>
-                </li>
-              ))}
-            </ul>
-          )}
+                  <ul className="divide-y divide-[#F1F5F9]">
+                    {items.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex flex-wrap items-center gap-3.5 py-3.5 first:pt-1 last:pb-1 sm:flex-nowrap"
+                      >
+                        <img
+                          src={item.image}
+                          alt={item.name}
+                          onError={(e) => {
+                            if (item.fallbackImage && e.currentTarget.src !== item.fallbackImage) {
+                              e.currentTarget.src = item.fallbackImage;
+                            }
+                          }}
+                          className="h-16 w-20 shrink-0 rounded-lg border border-[#E5E9F0] bg-[#F5F7FA] object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[#12233a]">{item.name}</p>
+                          <p className="text-xs text-[#66768c]">{item.colorway ?? item.category}</p>
+                          <p className="mt-1 text-sm font-semibold text-[#123C70]">
+                            {formatPrice(item.lineTotal ?? item.price * item.quantity)}
+                            {item.taxEnabled && item.taxRate !== undefined && (
+                              <span className="ml-2 text-[10px] font-medium text-[#687386]">
+                                ({item.taxName ?? "Tax"} {item.taxRate}%
+                                {item.priceIncludesTax ? " incl." : ""})
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 sm:flex-col sm:items-end sm:gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              className={iconBtn}
+                              onClick={() => decrease(item.id)}
+                              aria-label={`Decrease quantity of ${item.name}`}
+                            >
+                              −
+                            </button>
+                            <span
+                              aria-label={`Quantity of ${item.name}`}
+                              className="w-6 text-center text-xs font-bold text-[#12233a]"
+                            >
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              className={iconBtn}
+                              disabled={
+                                item.quantity >=
+                                getMaxCartQuantity({
+                                  stock:
+                                    products.find((p) => p.id === item.id)?.stock ?? item.stock,
+                                })
+                              }
+                              onClick={() => increase(item.id)}
+                              aria-label={`Increase quantity of ${item.name}`}
+                            >
+                              +
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            aria-label={`Remove ${item.name} from cart`}
+                            className="text-[11px] font-semibold text-[#A13B28] hover:underline focus-visible:outline-2 focus-visible:outline-[#A13B28]"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
 
-          {!placedOrder && items.length > 0 && (
-            <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1.35fr_0.95fr] lg:items-start">
-              {/* Left Column: Delivery Information Form */}
-              <div className="space-y-3">
                 <DeliveryLocationPicker
                   value={deliveryLocation}
                   forceEditing={forceEditDelivery}
@@ -690,8 +718,8 @@ export function CartDrawer({
                   }}
                 />
 
-                <div className="rounded-xl border border-[#E5E9F0] bg-white p-3.5">
-                  <label htmlFor="checkout-note" className="mb-1 block text-[11px] font-medium text-[#334155]">
+                <div className="rounded-xl border border-[#E5E9F0] bg-white p-4">
+                  <label htmlFor="checkout-note" className="mb-1.5 block text-xs font-semibold text-[#202B3C]">
                     Delivery Note (Optional)
                   </label>
                   <input
@@ -705,8 +733,8 @@ export function CartDrawer({
                 </div>
               </div>
 
-              {/* Right Column: Promotion, Invoice & Contact Info, Order Detail */}
-              <div className="space-y-3 rounded-xl border border-[#E5E9F0] bg-white p-4">
+              {/* Right Column: Sticky Order Summary */}
+              <div className="space-y-4 rounded-xl border border-[#E5E9F0] bg-white p-5 shadow-xs lg:sticky lg:top-28">
                 {/* Promotion */}
                 <div>
                   <h3 className="mb-2 text-xs font-bold text-[#202B3C]">Promotion</h3>
@@ -912,7 +940,7 @@ export function CartDrawer({
                     type="button"
                     disabled={placingOrder}
                     onClick={() => void handleBuyClick()}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded bg-[#F5B82E] px-5 py-2.5 text-sm font-bold text-[#202B3C] transition hover:bg-[#e5a920] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70] disabled:opacity-60"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#F5B82E] px-5 py-2.5 text-sm font-bold text-[#202B3C] transition hover:bg-[#e5a920] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70] disabled:opacity-60"
                   >
                     <span>
                       {placingOrder
@@ -921,14 +949,6 @@ export function CartDrawer({
                           ? `Proceed to Pay · COD (${formatPrice(payableTotal)})`
                           : `Sign in to buy (${formatPrice(payableTotal)})`}
                     </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => clear()}
-                    className="w-full rounded border border-[#E5E9F0] bg-white px-4 py-1.5 text-xs font-semibold text-[#687386] transition hover:border-[#123C70] hover:text-[#202B3C]"
-                  >
-                    Clear cart
                   </button>
                 </div>
 
@@ -940,15 +960,6 @@ export function CartDrawer({
             </div>
           )}
         </div>
-
-        {(placedOrder || items.length === 0) && (
-          <div className="border-t border-[#E5E9F0] bg-white px-5 py-3">
-            <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#687386]">
-              <ShieldIcon className="h-3.5 w-3.5 text-[#16865B]" />
-              <span>UrbanMarket warranty &amp; verified delivery</span>
-            </p>
-          </div>
-        )}
       </aside>
 
       <OrderReceiptModal

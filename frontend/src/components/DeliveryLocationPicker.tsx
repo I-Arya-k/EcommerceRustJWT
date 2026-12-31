@@ -831,7 +831,7 @@ export function DeliveryLocationPicker({
                     });
                   }
                 }}
-                placeholder="For Example: House# 123, Street# 123, ABC Road"
+                placeholder="e.g. House 123, Main Road"
                 className={inputClass}
               />
             </div>
