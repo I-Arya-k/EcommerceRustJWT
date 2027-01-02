@@ -76,8 +76,34 @@ export interface CheckoutSummary {
 export interface CheckoutOrderInput {
   address_id: string;
   promo_code?: string;
-  payment_method?: "COD";
+  payment_method?: "COD" | "FONEPAY";
+  payment_reference?: string;
   notes?: string;
+}
+
+export interface FonepayInitiateInput {
+  amount: number;
+  address_id?: string;
+  promo_code?: string;
+  mode?: "dynamic_qr" | "intent_qr";
+}
+
+export interface FonepaySession {
+  prn: string;
+  amount: number;
+  merchantCode: string;
+  qrPayload: string;
+  qrImageUrl?: string;
+  intentUri: string;
+  expiresAt: string;
+  isPreview: boolean;
+}
+
+export interface FonepayVerifyResult {
+  status: "paid" | "pending" | "failed" | "expired";
+  transactionId?: string;
+  message?: string;
+  isPreview: boolean;
 }
 
 function unwrapData<T>(payload: unknown): T {
@@ -356,10 +382,114 @@ export async function checkoutOrderApi(
       address_id: input.address_id,
       ...(input.promo_code?.trim() ? { promo_code: input.promo_code.trim() } : {}),
       payment_method: input.payment_method ?? "COD",
+      ...(input.payment_reference ? { payment_reference: input.payment_reference } : {}),
       ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
     }),
   });
   return normalizeOrder(
     unwrapData<Parameters<typeof normalizeOrder>[0]>(payload),
   );
+}
+
+function buildPreviewFonepaySession(input: FonepayInitiateInput): FonepaySession {
+  const stamp = Date.now().toString(36).toUpperCase();
+  const prn = `UMFP-${stamp}`;
+  const amountText = input.amount.toFixed(2);
+  const merchantCode = "URBANMARKET_NP";
+  const qrPayload = `fonepay://pay?pa=${merchantCode}&pn=UrbanMarket&am=${amountText}&cu=NPR&prn=${prn}`;
+  const intentUri = `https://fonepay.com/intent-pay?pa=${merchantCode}&pn=UrbanMarket&am=${amountText}&cu=NPR&tr=${prn}`;
+  return {
+    prn,
+    amount: input.amount,
+    merchantCode,
+    qrPayload,
+    intentUri,
+    expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+    isPreview: true,
+  };
+}
+
+export async function initiateFonepayApi(
+  input: FonepayInitiateInput,
+): Promise<FonepaySession> {
+  try {
+    const payload = await apiFetch<unknown>("/api/payments/fonepay/initiate", {
+      method: "POST",
+      auth: true,
+      body: JSON.stringify({
+        amount: input.amount,
+        ...(input.address_id ? { address_id: input.address_id } : {}),
+        ...(input.promo_code?.trim() ? { promo_code: input.promo_code.trim() } : {}),
+        mode: input.mode ?? "dynamic_qr",
+      }),
+    });
+    const data = unwrapData<Record<string, unknown>>(payload) ?? {};
+    const prn = String(data.prn ?? data.reference_id ?? `UMFP-${Date.now()}`);
+    const amount = Number(data.amount ?? input.amount);
+    const merchantCode = String(data.merchant_code ?? "URBANMARKET_NP");
+    const qrPayload = String(
+      data.qr_payload ??
+        data.qr_data ??
+        `fonepay://pay?pa=${merchantCode}&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&prn=${prn}`,
+    );
+    const intentUri = String(
+      data.intent_url ??
+        data.intent_uri ??
+        `https://fonepay.com/intent-pay?pa=${merchantCode}&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&tr=${prn}`,
+    );
+    return {
+      prn,
+      amount: Number.isFinite(amount) ? amount : input.amount,
+      merchantCode,
+      qrPayload,
+      qrImageUrl: data.qr_image_url ? String(data.qr_image_url) : undefined,
+      intentUri,
+      expiresAt: String(
+        data.expires_at ?? new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      ),
+      isPreview: false,
+    };
+  } catch (err) {
+    if (isEndpointUnavailableError(err) || (err instanceof ApiError && err.status >= 500)) {
+      return buildPreviewFonepaySession(input);
+    }
+    throw err;
+  }
+}
+
+export async function verifyFonepayStatusApi(
+  prn: string,
+  isPreviewSession: boolean,
+): Promise<FonepayVerifyResult> {
+  if (isPreviewSession) {
+    return {
+      status: "paid",
+      transactionId: `TXN-${prn}`,
+      message: "Verified in UI staging preview mode (backend Fonepay endpoints pending).",
+      isPreview: true,
+    };
+  }
+  const payload = await apiFetch<unknown>(
+    `/api/payments/fonepay/status/${encodeURIComponent(prn)}`,
+    {
+      method: "GET",
+      auth: true,
+    },
+  );
+  const data = unwrapData<Record<string, unknown>>(payload) ?? {};
+  const rawStatus = String(data.status ?? "pending").toLowerCase();
+  const status: FonepayVerifyResult["status"] =
+    rawStatus === "paid" || rawStatus === "completed" || rawStatus === "success"
+      ? "paid"
+      : rawStatus === "expired"
+        ? "expired"
+        : rawStatus === "failed"
+          ? "failed"
+          : "pending";
+  return {
+    status,
+    transactionId: data.transaction_id ? String(data.transaction_id) : undefined,
+    message: data.message ? String(data.message) : undefined,
+    isPreview: false,
+  };
 }

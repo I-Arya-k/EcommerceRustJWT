@@ -75,7 +75,7 @@ export interface OrderStatusHistoryEntry {
   createdAt: string;
 }
 
-export type PaymentMethod = "Cash on Delivery" | "COD";
+export type PaymentMethod = "Cash on Delivery" | "COD" | "Fonepay QR" | "FONEPAY";
 
 export type DeliveryAddressLabel = "HOME" | "OFFICE";
 

@@ -1,5 +1,4 @@
 import type { Product } from "../types";
-import { parseProductDescription } from "../utils/productDetails";
 import { API_BASE_URL, apiFetch } from "./client";
 
 interface BackendProduct {
@@ -97,25 +96,12 @@ export function normalizeProduct(raw: BackendProduct): Product {
     raw.tax_percentage !== undefined && raw.tax_percentage !== null
       ? Number(raw.tax_percentage)
       : undefined;
-  const parsed = parseProductDescription(raw.description);
-  const specs =
-    Array.isArray(raw.specs) && raw.specs.length > 0
-      ? raw.specs
-      : parsed.specs.length > 0
-        ? parsed.specs
-        : undefined;
-  const highlights =
-    Array.isArray(raw.highlights) && raw.highlights.length > 0
-      ? raw.highlights
-      : parsed.highlights.length > 0
-        ? parsed.highlights
-        : undefined;
 
   return {
     id: raw.id,
     name: raw.name,
-    brand: raw.brand?.trim() || parsed.brand || undefined,
-    description: parsed.summary,
+    brand: raw.brand?.trim() || undefined,
+    description: raw.description?.trim() ?? "",
     price: Number.isFinite(numericPrice) ? numericPrice : 0,
     originalPrice:
       numericOriginal !== undefined && Number.isFinite(numericOriginal)
@@ -131,10 +117,10 @@ export function normalizeProduct(raw: BackendProduct): Product {
     rating: raw.rating ?? undefined,
     reviewCount: raw.review_count ?? undefined,
     colorway: raw.colorway ?? undefined,
-    specs,
-    highlights,
-    warranty: raw.warranty?.trim() || parsed.warranty || undefined,
-    deliveryInfo: raw.delivery_info?.trim() || parsed.deliveryInfo || undefined,
+    specs: Array.isArray(raw.specs) && raw.specs.length > 0 ? raw.specs : undefined,
+    highlights: Array.isArray(raw.highlights) && raw.highlights.length > 0 ? raw.highlights : undefined,
+    warranty: raw.warranty?.trim() || undefined,
+    deliveryInfo: raw.delivery_info?.trim() || undefined,
     createdAt: raw.created_at ?? undefined,
     taxEnabled: raw.tax_enabled ?? undefined,
     taxRateId: raw.tax_rate_id ?? undefined,
@@ -220,20 +206,25 @@ export async function fetchAdminProducts(params: ProductQueryParams = { limit: 1
   return extractProductList(payload).map(normalizeProduct);
 }
 
-function buildAdminFormData(input: Partial<AdminProductInput>): FormData {
+function buildAdminFormData(input: Partial<AdminProductInput>, isUpdate = false): FormData {
   const fd = new FormData();
   if (input.name !== undefined) fd.append("name", input.name);
   if (input.price !== undefined) fd.append("price", String(input.price));
   if (input.stock !== undefined) fd.append("stock", String(input.stock));
   if (input.category !== undefined) fd.append("category", input.category);
   if (input.description !== undefined) fd.append("description", input.description);
-  if (input.sku !== undefined && input.sku.trim()) fd.append("sku", input.sku.trim());
+  if (input.sku !== undefined && (isUpdate || input.sku.trim())) {
+    fd.append("sku", input.sku.trim());
+  }
+  if (input.image_url !== undefined && !input.imageFile && (isUpdate || input.image_url.trim())) {
+    fd.append("image_url", input.image_url.trim());
+  }
   if (input.is_active !== undefined) fd.append("is_active", String(input.is_active));
   if (input.tax_enabled !== undefined) fd.append("tax_enabled", String(input.tax_enabled));
-  if (input.tax_rate_id !== undefined && input.tax_rate_id !== null && input.tax_rate_id.trim()) {
+  if (input.tax_rate_id !== undefined && input.tax_rate_id !== null && (isUpdate || input.tax_rate_id.trim())) {
     fd.append("tax_rate_id", input.tax_rate_id.trim());
   }
-  if (input.tax_type !== undefined && input.tax_type.trim()) {
+  if (input.tax_type !== undefined && (isUpdate || input.tax_type.trim())) {
     fd.append("tax_type", input.tax_type.trim());
   }
   if (input.tax_percentage !== undefined) {
@@ -289,7 +280,7 @@ export async function updateAdminProduct(
     ? await apiFetch<unknown>(`/admin/products/${encodedId}`, {
         method: "PATCH",
         auth: true,
-        body: buildAdminFormData(input),
+        body: buildAdminFormData(input, true),
       })
     : await apiFetch<unknown>(`/admin/products/${encodedId}`, {
         method: "PATCH",
@@ -300,12 +291,12 @@ export async function updateAdminProduct(
           ...(input.price !== undefined ? { price: input.price } : {}),
           ...(input.stock !== undefined ? { stock: input.stock } : {}),
           ...(input.category !== undefined ? { category: input.category } : {}),
-          ...(input.sku !== undefined ? { sku: input.sku.trim() || undefined } : {}),
+          ...(input.sku !== undefined ? { sku: input.sku.trim() } : {}),
           ...(input.is_active !== undefined ? { is_active: input.is_active } : {}),
-          ...(input.image_url !== undefined ? { image_url: input.image_url.trim() || undefined } : {}),
+          ...(input.image_url !== undefined ? { image_url: input.image_url.trim() } : {}),
           ...(input.tax_enabled !== undefined ? { tax_enabled: input.tax_enabled } : {}),
-          ...(input.tax_rate_id !== undefined ? { tax_rate_id: input.tax_rate_id } : {}),
-          ...(input.tax_type !== undefined ? { tax_type: input.tax_type.trim() || undefined } : {}),
+          ...(input.tax_rate_id !== undefined ? { tax_rate_id: input.tax_rate_id ?? "" } : {}),
+          ...(input.tax_type !== undefined ? { tax_type: input.tax_type.trim() } : {}),
           ...(input.tax_percentage !== undefined ? { tax_percentage: input.tax_percentage } : {}),
           ...(input.price_includes_tax !== undefined
             ? { price_includes_tax: input.price_includes_tax }

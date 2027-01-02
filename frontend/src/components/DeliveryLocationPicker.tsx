@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type LocationArea,
   type LocationCity,
@@ -73,7 +73,8 @@ export function sanitizePhoneInput(raw: string): string {
 
 interface DeliveryLocationPickerProps {
   value: DeliveryLocation | null;
-  onChange: (location: DeliveryLocation) => void;
+  resolvedDeliveryFee?: number;
+  onChange: (location: DeliveryLocation | null) => void;
   forceEditing?: boolean;
   onEditingChange?: (editing: boolean) => void;
 }
@@ -88,6 +89,7 @@ const labelClass = "mb-1 block text-[11px] font-medium text-[#334155]";
 
 export function DeliveryLocationPicker({
   value,
+  resolvedDeliveryFee,
   onChange,
   forceEditing,
   onEditingChange,
@@ -95,6 +97,7 @@ export function DeliveryLocationPicker({
   const currentUser = useAuthStore((s) => s.currentUser);
   const userEmail = currentUser?.email ?? null;
   const isSignedIn = Boolean(currentUser && hasSession());
+  const wasSignedInRef = useRef(isSignedIn);
 
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() =>
     readSavedAddresses(userEmail),
@@ -145,8 +148,24 @@ export function DeliveryLocationPicker({
 
   // Load saved addresses from /api/addresses for authenticated users
   useEffect(() => {
+    const signedOutTransition = wasSignedInRef.current && !isSignedIn;
+    wasSignedInRef.current = isSignedIn;
+
     if (!isSignedIn) {
-      setSavedAddresses(readSavedAddresses(userEmail));
+      setSavedAddresses(signedOutTransition ? [] : readSavedAddresses(userEmail));
+      if (!value || signedOutTransition) {
+        setFullName("");
+        setPhone("");
+        setRegionName((remoteRegions?.length === 1 ? remoteRegions[0].name : "") || "");
+        setCityName("");
+        setAreaName("");
+        setBuilding("");
+        setLandmark("");
+        setAddressLine("");
+        setDeliveryLabel("HOME");
+        setEditingAddressId(null);
+        setEditing(true);
+      }
       return;
     }
 
@@ -210,14 +229,16 @@ export function DeliveryLocationPicker({
   }, [remoteRegions, activeRegion]);
 
   const cityOptions = useMemo<LocationCity[]>(() => {
-    if (remoteCities && remoteCities.length > 0) return remoteCities;
+    if (remoteRegions && remoteRegions.length > 0) {
+      return remoteCities ?? [];
+    }
     const reg = NEPAL_REGIONS.find((r) => r.name === regionName);
     return (reg?.cities ?? []).map((c) => ({
       id: c.id,
       name: c.name,
       regionId: reg?.id,
     }));
-  }, [remoteCities, regionName]);
+  }, [remoteRegions, remoteCities, regionName]);
 
   const activeCity = useMemo(
     () => cityOptions.find((c) => c.name === cityName),
@@ -244,7 +265,9 @@ export function DeliveryLocationPicker({
   }, [remoteRegions, activeCity]);
 
   const areaOptions = useMemo<LocationArea[]>(() => {
-    if (remoteAreas && remoteAreas.length > 0) return remoteAreas;
+    if (remoteRegions && remoteRegions.length > 0) {
+      return remoteAreas ?? [];
+    }
     const reg = NEPAL_REGIONS.find((r) => r.name === regionName);
     const cityObj = reg?.cities.find((c) => c.name === cityName);
     return (cityObj?.areas ?? []).map((a) => ({
@@ -254,7 +277,11 @@ export function DeliveryLocationPicker({
       lat: a.lat,
       lng: a.lng,
     }));
-  }, [remoteAreas, regionName, cityName]);
+  }, [remoteRegions, remoteAreas, regionName, cityName]);
+
+  useEffect(() => {
+    onEditingChange?.(editing);
+  }, [editing, onEditingChange]);
 
   useEffect(() => {
     if (forceEditing) {
@@ -271,6 +298,13 @@ export function DeliveryLocationPicker({
   useEffect(() => {
     if (!value) return;
     if (value.region && value.city && value.area) {
+      if (
+        remoteRegions &&
+        remoteRegions.length > 0 &&
+        !remoteRegions.some((r) => r.name === value.region)
+      ) {
+        return;
+      }
       setRegionName(value.region);
       setCityName(value.city);
       setAreaName(value.area);
@@ -286,11 +320,18 @@ export function DeliveryLocationPicker({
 
     const matched = findRegionCityAreaByLabel(value.label);
     if (matched) {
+      if (
+        remoteRegions &&
+        remoteRegions.length > 0 &&
+        !remoteRegions.some((r) => r.name === matched.region)
+      ) {
+        return;
+      }
       setRegionName(matched.region);
       setCityName(matched.city);
       setAreaName(matched.area.name);
     }
-  }, [value]);
+  }, [value, remoteRegions]);
 
   const setEditingState = (next: boolean) => {
     setEditing(next);
@@ -316,7 +357,9 @@ export function DeliveryLocationPicker({
     const areaOpt = areaOptions.find((a) => a.name === nextAreaName);
     const fallbackReg = NEPAL_REGIONS.find((r) => r.name === nextRegion);
     const fallbackCity = fallbackReg?.cities.find((c) => c.name === nextCity);
-    const fallbackArea = fallbackCity?.areas.find((a) => a.name === nextAreaName);
+    const fallbackArea =
+      fallbackCity?.areas.find((a) => a.name.toLowerCase() === nextAreaName.toLowerCase()) ??
+      findRegionCityAreaByLabel(`${nextAreaName}, ${nextCity}, ${nextRegion}`)?.area;
 
     const targetAreaName = areaOpt?.name ?? fallbackArea?.name;
     if (!targetAreaName) return;
@@ -334,13 +377,16 @@ export function DeliveryLocationPicker({
       nextCity !== targetAreaName ? nextCity : null,
     ].filter(Boolean);
 
+    const backendFeeFallback =
+      remoteRegions && remoteRegions.length > 0 ? 100 : undefined;
+
     onChange(
       buildDeliveryLocation(lat, lng, composedParts.join(", "), {
-        addressId: overrides?.addressId ?? editingAddressId ?? undefined,
+        addressId: overrides?.addressId,
         regionId: regOpt?.id,
         cityId: cityOpt?.id,
         areaId: areaOpt?.id,
-        deliveryFee: areaOpt?.deliveryFee,
+        deliveryFee: areaOpt?.deliveryFee ?? backendFeeFallback,
         fullName: (overrides?.fullName ?? fullName).trim() || undefined,
         phone: (overrides?.phone ?? phone).trim() || undefined,
         region: nextRegion,
@@ -400,11 +446,32 @@ export function DeliveryLocationPicker({
         }
       }
     }
+    const deletedTarget = savedAddresses.find((s) => s.id === savedId);
     const next = savedAddresses.filter((s) => s.id !== savedId);
     setSavedAddresses(next);
     writeSavedAddresses(userEmail, next);
-    if (editingAddressId === savedId) {
+    const deletedActive =
+      editingAddressId === savedId ||
+      value?.addressId === savedId ||
+      Boolean(
+        value &&
+          deletedTarget &&
+          value.addressLine === deletedTarget.addressLine &&
+          value.area === deletedTarget.area,
+      );
+    if (deletedActive) {
       setEditingAddressId(null);
+      setFullName(currentUser?.name ?? "");
+      setPhone("");
+      setRegionName((remoteRegions?.length === 1 ? remoteRegions[0].name : "") || "");
+      setCityName("");
+      setAreaName("");
+      setBuilding("");
+      setLandmark("");
+      setAddressLine("");
+      setDeliveryLabel("HOME");
+      onChange(null);
+      setEditingState(true);
     }
   };
 
@@ -454,6 +521,12 @@ export function DeliveryLocationPicker({
     const lng = areaOpt?.lng ?? fallbackArea?.lng ?? 85.324;
 
     if (isSignedIn) {
+      if (remoteRegions && remoteRegions.length > 0 && (!regOpt?.id || !cityOpt?.id || !areaOpt?.id)) {
+        setFormError(
+          "Delivery is not available for that location yet. Please select a supported region, city, and area.",
+        );
+        return;
+      }
       setSavingAddress(true);
       try {
         const apiPayload = {
@@ -547,11 +620,15 @@ export function DeliveryLocationPicker({
   };
 
   const fee =
-    value?.deliveryFee !== undefined
-      ? value.deliveryFee
-      : value
-        ? calculateShippingFee(value.distanceKm)
-        : null;
+    resolvedDeliveryFee !== undefined
+      ? resolvedDeliveryFee
+      : value?.deliveryFee !== undefined
+        ? value.deliveryFee
+        : remoteRegions && remoteRegions.length > 0 && value?.addressId
+          ? 100
+          : value
+            ? calculateShippingFee(value.distanceKm)
+            : null;
   const zone = value ? getDeliveryZone(value.distanceKm) : null;
 
   return (

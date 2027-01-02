@@ -53,6 +53,8 @@ interface RawOrder {
   payment_method?: string | null;
   shipping_address?: string | null;
   shippingAddress?: string | null;
+  shipping_address_snapshot?: Record<string, unknown> | string | null;
+  invoice_contact_snapshot?: Record<string, unknown> | string | null;
   notes?: string | null;
   subtotal?: number | string;
   subtotal_amount?: number | string | null;
@@ -184,10 +186,28 @@ function normalizeStatusHistory(entries?: RawStatusHistoryEntry[] | null): Order
   }));
 }
 
+function parseJsonRecord(val: unknown): Record<string, unknown> | null {
+  if (!val) return null;
+  if (typeof val === "object" && !Array.isArray(val)) return val as Record<string, unknown>;
+  if (typeof val === "string") {
+    try {
+      const parsed = JSON.parse(val);
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export function normalizeOrder(raw: RawOrder): PurchaseOrder {
   const items = Array.isArray(raw.items) ? raw.items.map(normalizeOrderItem) : [];
   const computedSubtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const subtotal = Number(raw.subtotal_amount ?? raw.subtotal ?? computedSubtotal);
+  const rawSubtotalVal = Number(raw.subtotal_amount ?? raw.subtotal ?? computedSubtotal);
+  const subtotal =
+    Number.isFinite(rawSubtotalVal) && (rawSubtotalVal > 0 || computedSubtotal === 0)
+      ? rawSubtotalVal
+      : computedSubtotal;
   const taxAmountRaw =
     raw.tax_amount !== undefined && raw.tax_amount !== null ? Number(raw.tax_amount) : undefined;
   const taxAmount =
@@ -198,27 +218,50 @@ export function normalizeOrder(raw: RawOrder): PurchaseOrder {
   const explicitShipping = raw.delivery_fee ?? raw.shipping_fee ?? raw.shipping;
   const rawTotal = raw.total_amount ?? raw.total;
   const parsedTotal = rawTotal !== undefined && rawTotal !== null ? Number(rawTotal) : undefined;
+  const preShipping = Math.max(0, subtotal + (taxAmount ?? 0) - (discount ?? 0));
   const shipping =
     explicitShipping !== undefined && explicitShipping !== null
       ? Number(explicitShipping)
-      : parsedTotal !== undefined && Number.isFinite(parsedTotal)
-        ? Math.max(0, parsedTotal - Math.max(0, subtotal + (taxAmount ?? 0) - (discount ?? 0)))
+      : parsedTotal !== undefined && Number.isFinite(parsedTotal) && subtotal > 0
+        ? Math.max(0, Number((parsedTotal - preShipping).toFixed(2)))
         : 0;
   const total =
     parsedTotal !== undefined && Number.isFinite(parsedTotal)
       ? parsedTotal
-      : Math.max(0, subtotal + (taxAmount ?? 0) - (discount ?? 0)) + shipping;
+      : preShipping + shipping;
   const status = normalizeOrderStatus(raw.status);
   const statusHistory = normalizeStatusHistory(raw.status_history ?? raw.history);
+  const shippedEntry = [...statusHistory].reverse().find((h) => h.status === "shipped");
+  const shippedAt =
+    shippedEntry?.createdAt ??
+    (status === "shipped" || status === "delivered"
+      ? raw.updated_at ?? raw.updatedAt
+      : undefined);
   const cancelledNote =
     status === "cancelled"
       ? [...statusHistory].reverse().find((h) => h.status === "cancelled" && h.note)?.note ??
         undefined
       : undefined;
+  const rawPm = raw.payment_method?.trim().toUpperCase();
   const normalizedPaymentMethod =
-    raw.payment_method && raw.payment_method.toUpperCase() === "COD"
+    rawPm === "COD"
       ? "Cash on Delivery"
-      : undefined;
+      : rawPm === "FONEPAY" || rawPm === "FONEPAY_QR"
+        ? "Fonepay QR"
+        : undefined;
+
+  const addrSnapshot = parseJsonRecord(raw.shipping_address_snapshot);
+  const invSnapshot = parseJsonRecord(raw.invoice_contact_snapshot);
+  const snapName =
+    (typeof invSnapshot?.full_name === "string" && invSnapshot.full_name.trim()) ||
+    (typeof addrSnapshot?.full_name === "string" && addrSnapshot.full_name.trim()) ||
+    undefined;
+  const snapPhone =
+    (typeof invSnapshot?.phone_number === "string" && invSnapshot.phone_number.trim()) ||
+    (typeof addrSnapshot?.phone_number === "string" && addrSnapshot.phone_number.trim()) ||
+    undefined;
+  const snapEmail =
+    (typeof invSnapshot?.email === "string" && invSnapshot.email.trim()) || undefined;
 
   return {
     id: String(raw.id),
@@ -234,15 +277,21 @@ export function normalizeOrder(raw: RawOrder): PurchaseOrder {
     total: Number.isFinite(total) ? total : computedSubtotal,
     createdAt: raw.created_at ?? raw.createdAt ?? new Date().toISOString(),
     updatedAt: raw.updated_at ?? raw.updatedAt,
+    ...(shippedAt ? { shippedAt } : {}),
     status,
     rejectionReason: cancelledNote,
     shippingAddress: raw.shipping_address ?? raw.shippingAddress ?? undefined,
+    ...(snapPhone ? { contactPhone: snapPhone } : {}),
     notes: raw.notes ?? undefined,
     ...(normalizedPaymentMethod ? { paymentMethod: normalizedPaymentMethod } : {}),
     userId: raw.user_id ?? raw.user?.id,
-    userName: raw.user_name ?? raw.user?.name ?? undefined,
+    userName: raw.user_name ?? raw.user?.name ?? snapName ?? undefined,
     userEmail:
-      raw.user_email ?? raw.userEmail ?? raw.user?.email ?? raw.user_id ?? "Customer",
+      raw.user_email ??
+      raw.userEmail ??
+      raw.user?.email ??
+      snapEmail ??
+      "",
     statusHistory,
   };
 }

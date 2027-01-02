@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { formatPrice } from "../format";
 import { useAuthStore } from "../store/authStore";
-import { DEFAULT_CART_NAME, selectCount, useCartStore } from "../store/cartStore";
+import { selectCount, useCartStore } from "../store/cartStore";
 import { useOrderStore } from "../store/orderStore";
 import type { Product } from "../types";
+import { scrollToPageTop } from "../utils/scroll";
 import { ArrowRightIcon, CartIcon, CategoryStickerIcon, CloseIcon, SearchIcon, UserIcon } from "./Icons";
 
 interface HeaderProps {
@@ -38,7 +39,6 @@ export function Header({
   cartButtonRef,
 }: HeaderProps) {
   const count = useCartStore(selectCount);
-  const cartName = useCartStore((s) => s.cartName);
   const orderCount = useOrderStore((s) => s.orders.length);
   const currentUser = useAuthStore((s) => s.currentUser);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
@@ -223,9 +223,15 @@ export function Header({
         .join("")
     : "";
 
-  const showCatalog = () =>
-    document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" }) ??
-    document.getElementById("catalog")?.scrollIntoView?.({ behavior: "smooth" });
+  const showCatalog = () => {
+    window.setTimeout(() => {
+      requestAnimationFrame(() => {
+        const el =
+          document.getElementById("all-products") ?? document.getElementById("catalog");
+        el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      });
+    }, 35);
+  };
 
   const cartAriaLabel = `Cart, ${count} ${count === 1 ? "item" : "items"}`;
 
@@ -292,13 +298,16 @@ export function Header({
               )}
             </button>
 
-            <a
-              href="#top"
-              onClick={() => onCategoryChange("")}
-              className="text-lg font-extrabold tracking-tight text-white sm:text-2xl"
+            <button
+              type="button"
+              onClick={() => {
+                onCategoryChange("");
+                scrollToPageTop();
+              }}
+              className="cursor-pointer text-left text-lg font-extrabold tracking-tight text-white sm:text-2xl"
             >
               Urban<span className="font-bold text-[#F5B82E]">Market</span>
-            </a>
+            </button>
           </div>
 
           <div
@@ -509,11 +518,6 @@ export function Header({
                     </span>
                   )}
                 </span>
-                {cartName !== DEFAULT_CART_NAME && (
-                  <span aria-hidden="true" className="max-w-[82px] truncate sm:max-w-[110px]">
-                    {cartName}
-                  </span>
-                )}
               </button>
             )}
           </div>

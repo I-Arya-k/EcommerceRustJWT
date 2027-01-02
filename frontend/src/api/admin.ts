@@ -1,5 +1,4 @@
 import type { Product, User } from "../types";
-import { serializeProductDetails } from "../utils/productDetails";
 import { ApiError, apiFetch } from "./client";
 import {
   type AdminProductInput,
@@ -166,7 +165,21 @@ export function buildProductsCsv(products: Product[]): string {
     return value;
   };
 
-  const header = ["ID", "Name", "SKU", "Category", "Price (Rs.)", "Stock", "Status", "Image URL", "Description"];
+  const header = [
+    "ID",
+    "Name",
+    "SKU",
+    "Category",
+    "Price (Rs.)",
+    "Stock",
+    "Status",
+    "Tax Enabled",
+    "Tax Type",
+    "Tax Rate (%)",
+    "Price Includes Tax",
+    "Image URL",
+    "Description",
+  ];
   const rows = products.map((p) => [
     String(p.id),
     p.name,
@@ -175,15 +188,12 @@ export function buildProductsCsv(products: Product[]): string {
     String(p.price),
     String(p.stock ?? 0),
     p.isActive !== false ? "Active" : "Inactive",
+    p.taxEnabled === false ? "false" : "true",
+    p.taxType ?? "",
+    p.taxPercentage !== undefined ? String(p.taxPercentage) : "",
+    p.priceIncludesTax !== undefined ? String(p.priceIncludesTax) : "",
     p.image.startsWith("data:") ? "" : p.image,
-    serializeProductDetails({
-      summary: p.description,
-      brand: p.brand,
-      highlights: p.highlights,
-      specs: p.specs,
-      warranty: p.warranty,
-      deliveryInfo: p.deliveryInfo,
-    }),
+    p.description,
   ]);
 
   return [header, ...rows].map((row) => row.map(escapeCell).join(",")).join("\r\n");
@@ -266,6 +276,10 @@ export function parseProductsCsv(csvText: string): CsvImportParseResult {
   const categoryIdx = colIndex(["category", "department"]);
   const skuIdx = colIndex(["sku"]);
   const statusIdx = colIndex(["status", "is_active", "active"]);
+  const taxEnabledIdx = colIndex(["tax_enabled"]);
+  const taxTypeIdx = colIndex(["tax_type"]);
+  const taxPctIdx = colIndex(["tax_rate", "tax_percentage"]);
+  const taxInclIdx = colIndex(["price_includes_tax"]);
   const imageIdx = colIndex(["image_url", "image", "img"]);
   const descIdx = colIndex(["description", "desc"]);
 
@@ -318,6 +332,16 @@ export function parseProductsCsv(csvText: string): CsvImportParseResult {
     const sku = get(skuIdx) || undefined;
     const image_url = get(imageIdx) || undefined;
     const description = get(descIdx) || undefined;
+    const rawTaxEnabled = get(taxEnabledIdx).toLowerCase();
+    const tax_enabled =
+      rawTaxEnabled === "" ? undefined : !["false", "0", "no", "off"].includes(rawTaxEnabled);
+    const tax_type = get(taxTypeIdx) || undefined;
+    const rawTaxPct = get(taxPctIdx);
+    const tax_percentage =
+      rawTaxPct !== "" && Number.isFinite(Number(rawTaxPct)) ? Number(rawTaxPct) : undefined;
+    const rawTaxIncl = get(taxInclIdx).toLowerCase();
+    const price_includes_tax =
+      rawTaxIncl === "" ? undefined : ["true", "1", "yes"].includes(rawTaxIncl);
 
     parsedRows.push({
       name,
@@ -328,6 +352,10 @@ export function parseProductsCsv(csvText: string): CsvImportParseResult {
       is_active,
       image_url,
       description,
+      ...(tax_enabled !== undefined ? { tax_enabled } : {}),
+      ...(tax_type ? { tax_type } : {}),
+      ...(tax_percentage !== undefined ? { tax_percentage } : {}),
+      ...(price_includes_tax !== undefined ? { price_includes_tax } : {}),
     });
   }
 

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { useCartStore } from "../store/cartStore";
 import type { HeroSlide, Product } from "../types";
 import { ArrowRightIcon } from "./Icons";
 
@@ -67,7 +66,6 @@ export function Hero({
   onOpenCart,
 }: HeroProps) {
   const slides = HERO_SLIDES;
-  const cartName = useCartStore((s) => s.cartName);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -93,10 +91,19 @@ export function Hero({
   const slide = slides[safeIndex];
   if (!slide) return null;
 
+  const scrollCatalogIntoView = () => {
+    window.setTimeout(() => {
+      requestAnimationFrame(() => {
+        const el =
+          document.getElementById("all-products") ?? document.getElementById("catalog");
+        el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      });
+    }, 35);
+  };
+
   const handlePrimaryClick = () => {
     onSelectCategory(slide.categoryFilter);
-    document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" }) ??
-      document.getElementById("catalog")?.scrollIntoView?.({ behavior: "smooth" });
+    scrollCatalogIntoView();
   };
 
   const handleSecondaryClick = () => {
@@ -119,8 +126,7 @@ export function Hero({
       }
     }
     onSelectCategory("");
-    document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" }) ??
-      document.getElementById("catalog")?.scrollIntoView?.({ behavior: "smooth" });
+    scrollCatalogIntoView();
   };
 
   return (
@@ -180,11 +186,7 @@ export function Hero({
                 onClick={handleSecondaryClick}
                 className="inline-flex items-center gap-2 rounded-full border border-white/40 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:px-6 sm:py-3 sm:text-sm"
               >
-                <span>
-                  {slide.secondaryAction === "cart" && slide.secondaryLabel === "View Cart"
-                    ? `View ${cartName}`
-                    : slide.secondaryLabel}
-                </span>
+                <span>{slide.secondaryLabel}</span>
               </button>
             </div>
           </div>

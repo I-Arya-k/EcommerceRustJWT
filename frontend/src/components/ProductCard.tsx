@@ -1,12 +1,14 @@
 import { formatPrice } from "../format";
 import { getMaxCartQuantity, useCartStore } from "../store/cartStore";
 import { useCompareStore } from "../store/compareStore";
-import type { Product } from "../types";
+import type { Product, TaxSettings } from "../types";
 import { getEntityHighlight } from "../utils/entityHighlights";
+import { resolveProductTax } from "../utils/tax";
 import { CartIcon, StarIcon } from "./Icons";
 
 interface ProductCardProps {
   product: Product;
+  taxSettings?: TaxSettings | null;
   onAddToCart: (product: Product) => void;
   onQuickView: (product: Product) => void;
   onNotify?: (message: string) => void;
@@ -22,6 +24,7 @@ interface ProductCardProps {
 
 export function ProductCard({
   product,
+  taxSettings = null,
   onAddToCart,
   onQuickView,
   onNotify,
@@ -52,6 +55,7 @@ export function ProductCard({
       : 0;
 
   const emiMonthly = product.price >= 10000 ? Math.round(product.price / 12) : 0;
+  const taxInfo = resolveProductTax(product, 1, taxSettings);
   const featureLine =
     product.specs?.[0] ||
     product.colorway ||
@@ -215,11 +219,11 @@ export function ProductCard({
                     </span>
                   )}
                 </div>
-                {product.taxEnabled && product.taxPercentage !== undefined && (
+                {taxInfo.taxEnabled && taxInfo.taxRate > 0 && (
                   <p className="mt-0.5 text-[10px] font-medium text-[#687386]">
-                    {product.priceIncludesTax
-                      ? `Incl. ${product.taxPercentage}% ${product.taxType ?? "VAT"}`
-                      : `+${product.taxPercentage}% ${product.taxType ?? "VAT"}`}
+                    {taxInfo.priceIncludesTax
+                      ? `Incl. ${taxInfo.taxRate}% ${taxInfo.taxName}`
+                      : `+${taxInfo.taxRate}% ${taxInfo.taxName}`}
                   </p>
                 )}
 

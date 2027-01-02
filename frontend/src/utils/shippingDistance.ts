@@ -44,7 +44,8 @@ export const NEPAL_REGIONS: NepalRegionOption[] = [
         areas: [
           { id: "ktm-center", name: "Kathmandu Center (New Road)", lat: 27.71, lng: 85.317 },
           { id: "thamel", name: "Thamel", lat: 27.7154, lng: 85.3123 },
-          { id: "baneshwor", name: "New Baneshwor", lat: 27.6915, lng: 85.342 },
+          { id: "baneshwor", name: "Baneshwor", lat: 27.6915, lng: 85.342 },
+          { id: "new-baneshwor", name: "New Baneshwor", lat: 27.6915, lng: 85.342 },
           { id: "boudha", name: "Boudha", lat: 27.7215, lng: 85.362 },
           { id: "lazimpat", name: "Lazimpat", lat: 27.7239, lng: 85.321 },
           { id: "maharajgunj", name: "Maharajgunj", lat: 27.7361, lng: 85.3316 },
@@ -60,6 +61,8 @@ export const NEPAL_REGIONS: NepalRegionOption[] = [
           { id: "lalitpur-patan", name: "Lalitpur (Patan)", lat: 27.6644, lng: 85.3188 },
           { id: "jhamsikhel", name: "Jhamsikhel", lat: 27.6805, lng: 85.3075 },
           { id: "kupondole", name: "Kupondole", lat: 27.6869, lng: 85.3168 },
+          { id: "jawalakhel", name: "Jawalakhel", lat: 27.6736, lng: 85.3136 },
+          { id: "pulchowk", name: "Pulchowk", lat: 27.6787, lng: 85.3167 },
           { id: "satdobato", name: "Satdobato", lat: 27.6552, lng: 85.3227 },
           { id: "imadol", name: "Imadol", lat: 27.6615, lng: 85.3484 },
         ],
@@ -227,17 +230,55 @@ export function findRegionCityAreaByLabel(
   if (!label) return null;
   const clean = label.trim().toLowerCase();
   if (!clean) return null;
+  const parts = clean
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
 
+  // Pass 1: exact match on area name against full string or any segment
   for (const region of NEPAL_REGIONS) {
     for (const city of region.cities) {
       for (const area of city.areas) {
-        if (
-          clean === area.name.toLowerCase() ||
-          area.name.toLowerCase().includes(clean) ||
-          clean.includes(area.name.toLowerCase()) ||
-          clean === city.name.toLowerCase()
-        ) {
+        const areaLower = area.name.toLowerCase();
+        if (clean === areaLower || parts.some((p) => p === areaLower)) {
           return { region: region.name, city: city.name, area };
+        }
+      }
+    }
+  }
+
+  // Pass 2: primary area segment (parts[0]) partial match
+  const primary = parts[0] ?? clean;
+  for (const region of NEPAL_REGIONS) {
+    for (const city of region.cities) {
+      for (const area of city.areas) {
+        const areaLower = area.name.toLowerCase();
+        if (areaLower.includes(primary) || primary.includes(areaLower)) {
+          return { region: region.name, city: city.name, area };
+        }
+      }
+    }
+  }
+
+  // Pass 3: full string contains area name
+  for (const region of NEPAL_REGIONS) {
+    for (const city of region.cities) {
+      for (const area of city.areas) {
+        const areaLower = area.name.toLowerCase();
+        if (clean.includes(areaLower)) {
+          return { region: region.name, city: city.name, area };
+        }
+      }
+    }
+  }
+
+  for (const region of NEPAL_REGIONS) {
+    for (const city of region.cities) {
+      const cityLower = city.name.toLowerCase();
+      if (clean === cityLower || parts.includes(cityLower)) {
+        const firstArea = city.areas[0];
+        if (firstArea) {
+          return { region: region.name, city: city.name, area: firstArea };
         }
       }
     }

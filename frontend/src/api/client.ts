@@ -28,6 +28,9 @@ export function registerSessionExpiredHandler(handler: SessionExpiredHandler): v
 }
 
 export async function parseErrorMessage(response: Response): Promise<string> {
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    return "The store is temporarily unavailable. Please try again in a moment.";
+  }
   try {
     const text = await response.text();
     if (!text) return `Request failed (${response.status})`;
@@ -113,19 +116,28 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     token = await refreshTokens();
   }
 
-  let response = await fetch(`${API_BASE_URL}${path}`, {
-    ...rest,
-    body,
-    headers: buildHeaders(token),
-  });
-
-  if (auth && response.status === 401 && getRefreshToken()) {
-    const nextToken = await refreshTokens();
+  let response: Response;
+  try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...rest,
       body,
-      headers: buildHeaders(nextToken),
+      headers: buildHeaders(token),
     });
+
+    if (auth && response.status === 401 && getRefreshToken()) {
+      const nextToken = await refreshTokens();
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        ...rest,
+        body,
+        headers: buildHeaders(nextToken),
+      });
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(
+      "Unable to reach the store right now. Please check your connection and try again.",
+      503,
+    );
   }
 
   if (!response.ok) {

@@ -83,6 +83,34 @@ function enrichCartItems(
   });
 }
 
+function sanitizeServerCartItems(items: CartItem[]): {
+  kept: CartItem[];
+  removedNames: string[];
+  fixes: Array<{ id: number | string; qty: number }>;
+} {
+  const kept: CartItem[] = [];
+  const removedNames: string[] = [];
+  const fixes: Array<{ id: number | string; qty: number }> = [];
+
+  for (const item of items) {
+    const inactive = item.isActive === false;
+    const maxQty = getMaxCartQuantity(item);
+    if (inactive || maxQty <= 0) {
+      removedNames.push(item.name);
+      fixes.push({ id: item.id, qty: 0 });
+      continue;
+    }
+    if (item.quantity > maxQty) {
+      fixes.push({ id: item.id, qty: maxQty });
+      kept.push({ ...item, quantity: maxQty });
+      continue;
+    }
+    kept.push(item);
+  }
+
+  return { kept, removedNames, fixes };
+}
+
 function hasAuthSession(ownerEmail: string | null): boolean {
   return Boolean(ownerEmail && (getAccessToken() || getRefreshToken()));
 }
@@ -97,6 +125,8 @@ interface CartState {
   serverTotal: number | null;
   ownerEmail: string | null;
   cartSyncing: boolean;
+  pendingMutations: number;
+  syncVersion: number;
   cartError: string | null;
   clearCartError: () => void;
   setCartName: (name: string) => void;
@@ -116,6 +146,7 @@ export const useCartStore = create<CartState>((set, get) => {
     previousItems: CartItem[],
     request: () => Promise<CartApiResponse>,
   ) => {
+    set((s) => ({ pendingMutations: s.pendingMutations + 1 }));
     try {
       const serverCart = await request();
       const enriched = enrichCartItems(
@@ -123,17 +154,24 @@ export const useCartStore = create<CartState>((set, get) => {
         get().catalogProducts,
         previousItems,
       );
-      set({
+      set((s) => ({
         items: enriched,
         serverSubtotal: serverCart.subtotal,
         serverTaxAmount: serverCart.taxAmount ?? null,
         serverTotal: serverCart.total,
         cartError: null,
-      });
+        syncVersion: s.syncVersion + 1,
+      }));
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Could not sync cart with server.";
-      set({ items: previousItems, cartError: message });
+      set((s) => ({
+        items: previousItems,
+        cartError: message,
+        syncVersion: s.syncVersion + 1,
+      }));
+    } finally {
+      set((s) => ({ pendingMutations: Math.max(0, s.pendingMutations - 1) }));
     }
   };
 
@@ -147,6 +185,8 @@ export const useCartStore = create<CartState>((set, get) => {
     serverTotal: null,
     ownerEmail: null,
     cartSyncing: false,
+    pendingMutations: 0,
+    syncVersion: 0,
     cartError: null,
 
     clearCartError: () => set({ cartError: null }),
@@ -163,16 +203,18 @@ export const useCartStore = create<CartState>((set, get) => {
       if (!email) {
         writeGuestCart([]);
         writeCartNameToStorage(null, DEFAULT_CART_NAME);
-        set({
+        set((s) => ({
           items: [],
           cartName: DEFAULT_CART_NAME,
+          deliveryLocation: null,
           serverSubtotal: null,
           serverTaxAmount: null,
           serverTotal: null,
           ownerEmail: null,
           cartError: null,
           cartSyncing: false,
-        });
+          syncVersion: s.syncVersion + 1,
+        }));
         return;
       }
 
@@ -219,14 +261,32 @@ export const useCartStore = create<CartState>((set, get) => {
           get().catalogProducts,
           guestItems,
         );
+        const { kept, removedNames, fixes } = sanitizeServerCartItems(enriched);
         set({
-          items: enriched,
-          serverSubtotal: serverCart.subtotal,
-          serverTaxAmount: serverCart.taxAmount ?? null,
-          serverTotal: serverCart.total,
+          items: kept,
+          serverSubtotal: fixes.length > 0 ? null : serverCart.subtotal,
+          serverTaxAmount: fixes.length > 0 ? null : (serverCart.taxAmount ?? null),
+          serverTotal: fixes.length > 0 ? null : serverCart.total,
           cartSyncing: false,
-          cartError: null,
+          cartError:
+            removedNames.length > 0
+              ? `"${removedNames.join(", ")}" ${removedNames.length === 1 ? "is" : "are"} out of stock and removed from your cart.`
+              : null,
         });
+        if (fixes.length > 0) {
+          for (const fix of fixes) {
+            try {
+              if (fix.qty > 0) {
+                await updateCartItemApi(fix.id, fix.qty);
+              } else {
+                await removeCartItemApi(fix.id);
+              }
+            } catch {
+              // Ignore best-effort cleanup
+            }
+          }
+          await get().refreshCartFromServer();
+        }
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "Unable to load your cart from server.";
@@ -248,14 +308,43 @@ export const useCartStore = create<CartState>((set, get) => {
           get().catalogProducts,
           get().items,
         );
+        const { kept, removedNames, fixes } = sanitizeServerCartItems(enriched);
         set({
-          items: enriched,
-          serverSubtotal: serverCart.subtotal,
-          serverTaxAmount: serverCart.taxAmount ?? null,
-          serverTotal: serverCart.total,
+          items: kept,
+          serverSubtotal: fixes.length > 0 ? null : serverCart.subtotal,
+          serverTaxAmount: fixes.length > 0 ? null : (serverCart.taxAmount ?? null),
+          serverTotal: fixes.length > 0 ? null : serverCart.total,
           cartSyncing: false,
-          cartError: null,
+          cartError:
+            removedNames.length > 0
+              ? `"${removedNames.join(", ")}" ${removedNames.length === 1 ? "is" : "are"} out of stock and removed from your cart.`
+              : null,
         });
+        if (fixes.length > 0) {
+          for (const fix of fixes) {
+            try {
+              if (fix.qty > 0) {
+                await updateCartItemApi(fix.id, fix.qty);
+              } else {
+                await removeCartItemApi(fix.id);
+              }
+            } catch {
+              // Ignore best-effort cleanup
+            }
+          }
+          const updatedCart = await fetchCartApi();
+          const finalEnriched = enrichCartItems(
+            updatedCart.items,
+            get().catalogProducts,
+            kept,
+          );
+          set({
+            items: sanitizeServerCartItems(finalEnriched).kept,
+            serverSubtotal: updatedCart.subtotal,
+            serverTaxAmount: updatedCart.taxAmount ?? null,
+            serverTotal: updatedCart.total,
+          });
+        }
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "Unable to refresh your cart.";
@@ -263,38 +352,67 @@ export const useCartStore = create<CartState>((set, get) => {
       }
     },
 
-    syncStockFromCatalog: (products) =>
-      set((state) => {
-        const nextCatalog = products;
-        if (state.items.length === 0 || products.length === 0) {
-          return { catalogProducts: nextCatalog };
-        }
-        const byId = new Map(products.map((p) => [String(p.id), p]));
-        let changed = false;
-        const nextItems: CartItem[] = [];
+    syncStockFromCatalog: (products) => {
+      const currentState = get();
+      if (currentState.items.length === 0 || products.length === 0) {
+        set({ catalogProducts: products });
+        return;
+      }
+      const byId = new Map(products.map((p) => [String(p.id), p]));
+      let changed = false;
+      const nextItems: CartItem[] = [];
+      const remoteFixes: Array<{ id: number | string; qty: number }> = [];
 
-        for (const item of state.items) {
-          const latest = byId.get(String(item.id));
-          if (!latest) {
-            nextItems.push(item);
-            continue;
-          }
-          const maxQty = getMaxCartQuantity(latest);
-          const clampedQty = Math.min(item.quantity, maxQty);
-          if (item.stock !== latest.stock || clampedQty !== item.quantity) {
-            changed = true;
-          }
-          if (clampedQty > 0) {
-            nextItems.push({ ...item, stock: latest.stock, quantity: clampedQty });
-          }
+      for (const item of currentState.items) {
+        const latest = byId.get(String(item.id));
+        if (!latest) {
+          nextItems.push(item);
+          continue;
         }
+        const maxQty = getMaxCartQuantity(latest);
+        const clampedQty = Math.min(item.quantity, maxQty);
+        if (item.stock !== latest.stock || clampedQty !== item.quantity) {
+          changed = true;
+        }
+        if (clampedQty !== item.quantity && hasAuthSession(currentState.ownerEmail)) {
+          remoteFixes.push({ id: item.id, qty: clampedQty });
+        }
+        if (clampedQty > 0) {
+          nextItems.push({ ...item, stock: latest.stock, quantity: clampedQty });
+        }
+      }
 
-        if (!changed) return { catalogProducts: nextCatalog };
-        if (!state.ownerEmail) {
-          writeGuestCart(nextItems);
-        }
-        return { items: nextItems, catalogProducts: nextCatalog };
-      }),
+      if (!changed) {
+        set({ catalogProducts: products });
+        return;
+      }
+      if (!currentState.ownerEmail) {
+        writeGuestCart(nextItems);
+      }
+      set({
+        items: nextItems,
+        catalogProducts: products,
+        ...(remoteFixes.length > 0
+          ? { serverSubtotal: null, serverTaxAmount: null, serverTotal: null }
+          : {}),
+      });
+      if (remoteFixes.length > 0) {
+        void (async () => {
+          for (const fix of remoteFixes) {
+            try {
+              if (fix.qty > 0) {
+                await updateCartItemApi(fix.id, fix.qty);
+              } else {
+                await removeCartItemApi(fix.id);
+              }
+            } catch {
+              // Ignore best-effort sync failures
+            }
+          }
+          await get().refreshCartFromServer();
+        })();
+      }
+    },
 
     addItem: (product, quantity = 1) => {
       const state = get();
@@ -325,9 +443,14 @@ export const useCartStore = create<CartState>((set, get) => {
       if (!state.ownerEmail) {
         writeGuestCart(nextItems);
       }
-      set({ items: nextItems, cartError: null });
+      const isAuthed = hasAuthSession(state.ownerEmail);
+      set({
+        items: nextItems,
+        cartError: null,
+        ...(isAuthed ? { serverSubtotal: null, serverTaxAmount: null, serverTotal: null } : {}),
+      });
 
-      if (hasAuthSession(state.ownerEmail)) {
+      if (isAuthed) {
         void applyRemoteMutation(previousItems, () => addCartItemApi(product.id, allowedAdd));
       }
     },
@@ -348,9 +471,14 @@ export const useCartStore = create<CartState>((set, get) => {
       if (!state.ownerEmail) {
         writeGuestCart(nextItems);
       }
-      set({ items: nextItems, cartError: null });
+      const isAuthed = hasAuthSession(state.ownerEmail);
+      set({
+        items: nextItems,
+        cartError: null,
+        ...(isAuthed ? { serverSubtotal: null, serverTaxAmount: null, serverTotal: null } : {}),
+      });
 
-      if (hasAuthSession(state.ownerEmail)) {
+      if (isAuthed) {
         void applyRemoteMutation(previousItems, () => updateCartItemApi(id, nextQuantity));
       }
     },
@@ -369,9 +497,14 @@ export const useCartStore = create<CartState>((set, get) => {
       if (!state.ownerEmail) {
         writeGuestCart(nextItems);
       }
-      set({ items: nextItems, cartError: null });
+      const isAuthed = hasAuthSession(state.ownerEmail);
+      set({
+        items: nextItems,
+        cartError: null,
+        ...(isAuthed ? { serverSubtotal: null, serverTaxAmount: null, serverTotal: null } : {}),
+      });
 
-      if (hasAuthSession(state.ownerEmail)) {
+      if (isAuthed) {
         void applyRemoteMutation(previousItems, () =>
           nextQuantity > 0 ? updateCartItemApi(id, nextQuantity) : removeCartItemApi(id),
         );
@@ -386,9 +519,14 @@ export const useCartStore = create<CartState>((set, get) => {
       if (!state.ownerEmail) {
         writeGuestCart(nextItems);
       }
-      set({ items: nextItems, cartError: null });
+      const isAuthed = hasAuthSession(state.ownerEmail);
+      set({
+        items: nextItems,
+        cartError: null,
+        ...(isAuthed ? { serverSubtotal: null, serverTaxAmount: null, serverTotal: null } : {}),
+      });
 
-      if (hasAuthSession(state.ownerEmail)) {
+      if (isAuthed) {
         void applyRemoteMutation(previousItems, () => removeCartItemApi(id));
       }
     },

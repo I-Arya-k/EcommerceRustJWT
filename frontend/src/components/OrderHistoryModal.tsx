@@ -5,7 +5,7 @@ import { useAuthStore } from "../store/authStore";
 import { getMaxCartQuantity, useCartStore } from "../store/cartStore";
 import { useOrderStore } from "../store/orderStore";
 import type { OrderStatus, Product, PurchaseOrder } from "../types";
-import { ORDER_STATUS_LABELS } from "../utils/orderFulfillment";
+import { getOrderFulfillmentSchedule, ORDER_STATUS_LABELS } from "../utils/orderFulfillment";
 import { CartIcon, CloseIcon, PrinterIcon } from "./Icons";
 import { OrderFulfillmentTracker } from "./OrderFulfillmentTracker";
 import { OrderReceiptModal } from "./OrderReceiptModal";
@@ -40,6 +40,14 @@ function formatOrderDate(iso: string): string {
   }
 }
 
+function formatShortOrderRef(ref: string): string {
+  const clean = ref.trim();
+  if (clean.length > 18 && clean.includes("-")) {
+    return `#${clean.slice(0, 8)}`;
+  }
+  return clean;
+}
+
 export function OrderHistoryModal({
   open,
   products = [],
@@ -66,8 +74,16 @@ export function OrderHistoryModal({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [page, setPage] = useState(1);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<PurchaseOrder | null>(null);
+
+  const loadOrders = () =>
+    fetchMyOrders({
+      page,
+      limit: 10,
+      ...(statusFilter !== "all" ? { status: statusFilter } : {}),
+    });
 
   useEffect(() => {
     if (!open || !currentUser) return;
@@ -123,6 +139,7 @@ export function OrderHistoryModal({
     setBusyOrderId(orderId);
     try {
       await cancelMyOrder(orderId);
+      setConfirmCancelId(null);
       void queryClient.invalidateQueries({ queryKey: ["products"] });
       void queryClient.invalidateQueries({ queryKey: ["admin-products"] });
       onNotify(`Order ${orderId} cancelled and product stock restored.`);
@@ -131,6 +148,25 @@ export function OrderHistoryModal({
     } finally {
       setBusyOrderId(null);
     }
+  };
+
+  const handleOpenReceipt = async (order: PurchaseOrder) => {
+    let target = orderDetails[order.id] ?? order;
+    if (target.items.length === 0) {
+      setBusyOrderId(order.id);
+      try {
+        target = await fetchMyOrderDetail(order.id);
+      } catch {
+        // Keep base order if detail fetch fails
+      } finally {
+        setBusyOrderId(null);
+      }
+    }
+    setReceiptOrder({
+      ...target,
+      userName: target.userName || currentUser.name,
+      userEmail: currentUser.email || target.userEmail,
+    });
   };
 
   const handleReorderAll = (order: PurchaseOrder) => {
@@ -178,46 +214,44 @@ export function OrderHistoryModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="order-history-title"
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#e3e9f0] bg-[#f4f7fb] shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#e3e9f0] bg-[#f8fafc] shadow-2xl"
       >
+        {/* Clean Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#e3e9f0] bg-white px-6 py-4">
           <div>
-            <p className="text-xs font-bold text-[#0072bc]">
-              {currentUser.name} ({currentUser.email})
-            </p>
-            <h2 id="order-history-title" className="mt-0.5 text-xl font-extrabold text-[#12233a]">
+            <h2 id="order-history-title" className="text-lg font-extrabold text-[#12233a]">
               Purchase History
             </h2>
+            <p className="mt-0.5 text-xs text-[#5b6b80]">
+              {currentUser.name} &middot; {ordersPagination.total}{" "}
+              {ordersPagination.total === 1 ? "order" : "orders"} &middot; {totalItemsPurchased}{" "}
+              {totalItemsPurchased === 1 ? "item" : "items"} &middot; Active spend:{" "}
+              <span className="font-bold text-[#12233a]">{formatPrice(totalSpent)}</span>
+            </p>
           </div>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close purchase history"
-            className="rounded-full p-2 text-[#5b6b80] hover:bg-[#f4f7fb] hover:text-[#12233a]"
-          >
-            <CloseIcon />
-          </button>
-        </div>
-
-        {/* Summary Strip */}
-        <div className="grid grid-cols-3 gap-3 border-b border-[#e3e9f0] bg-white px-6 py-3.5 text-center sm:text-left">
-          <div>
-            <p className="text-[11px] font-semibold text-[#5b6b80]">Orders Shown</p>
-            <p className="text-lg font-extrabold text-[#12233a]">{ordersPagination.total}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-[#5b6b80]">Items Purchased</p>
-            <p className="text-lg font-extrabold text-[#12233a]">{totalItemsPurchased}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-[#5b6b80]">Active Spend</p>
-            <p className="text-lg font-extrabold text-[#0072bc]">{formatPrice(totalSpent)}</p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={ordersLoading}
+              onClick={() => void loadOrders()}
+              className="rounded-full border border-[#c9d8e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#12233a] transition hover:border-[#0072bc] disabled:opacity-50"
+            >
+              {ordersLoading ? "Refreshing..." : "Refresh"}
+            </button>
+            <button
+              ref={closeRef}
+              type="button"
+              onClick={onClose}
+              aria-label="Close purchase history"
+              className="rounded-full p-1.5 text-[#5b6b80] hover:bg-[#f4f7fb] hover:text-[#12233a]"
+            >
+              <CloseIcon />
+            </button>
           </div>
         </div>
 
         {/* Status filter pills */}
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-[#e3e9f0] bg-[#f9fbfd] px-6 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[#e3e9f0] bg-white px-6 py-2.5">
           {(
             [
               "all",
@@ -236,10 +270,10 @@ export function OrderHistoryModal({
                 setStatusFilter(key);
                 setPage(1);
               }}
-              className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
                 statusFilter === key
-                  ? "border-[#0072bc] bg-[#0072bc] text-white"
-                  : "border-[#c9d8e8] bg-white text-[#33465f] hover:border-[#0072bc]"
+                  ? "bg-[#123C70] text-white"
+                  : "bg-[#f1f5f9] text-[#475569] hover:bg-[#e2e8f0]"
               }`}
             >
               {key === "all" ? "All" : ORDER_STATUS_LABELS[key]}
@@ -247,7 +281,7 @@ export function OrderHistoryModal({
           ))}
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-6">
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6">
           {ordersError && (
             <div
               role="alert"
@@ -258,19 +292,19 @@ export function OrderHistoryModal({
           )}
 
           {ordersLoading && orders.length === 0 ? (
-            <div className="rounded-2xl border border-[#e3e9f0] bg-white p-10 text-center text-sm text-[#5b6b80]">
-              Loading your order history...
+            <div className="rounded-xl border border-[#e3e9f0] bg-white p-10 text-center text-sm text-[#5b6b80]">
+              Loading your orders...
             </div>
           ) : orders.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#c9d8e8] bg-white p-10 text-center">
+            <div className="rounded-xl border border-dashed border-[#c9d8e8] bg-white p-10 text-center">
               <p className="text-base font-bold text-[#12233a]">No orders found</p>
               <p className="mt-1 text-sm text-[#5b6b80]">
-                Items you buy from your cart will appear here with order references, live status tracking, and quick reorder options.
+                Completed orders appear here with live status, receipts, and quick reorder.
               </p>
               <button
                 type="button"
                 onClick={onClose}
-                className="mt-5 rounded-full bg-[#0072bc] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0b4f99]"
+                className="mt-5 rounded-full bg-[#123C70] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0E315C]"
               >
                 Browse Products
               </button>
@@ -282,115 +316,46 @@ export function OrderHistoryModal({
               const canCancel = status === "pending" || status === "confirmed";
               const isExpanded = expandedOrderId === order.id;
               const isBusy = busyOrderId === order.id;
+              const schedule = getOrderFulfillmentSchedule(order);
 
               return (
                 <article
                   key={order.id}
-                  className="overflow-hidden rounded-2xl border border-[#e3e9f0] bg-white shadow-xs"
+                  className="overflow-hidden rounded-xl border border-[#e3e9f0] bg-white"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef3f9] bg-[#f9fbfd] px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#0072bc]/10 px-3 py-0.5 text-xs font-bold text-[#0072bc]">
-                        {order.orderNumber ?? order.id}
+                  {/* Card Top: Order Ref, Date, Status, Total */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f1f5f9] px-5 py-3.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span
+                        title={order.orderNumber ?? order.id}
+                        className="font-mono text-xs font-bold text-[#12233a]"
+                      >
+                        {formatShortOrderRef(order.orderNumber ?? order.id)}
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${STATUS_BADGE[status]}`}
                       >
                         {ORDER_STATUS_LABELS[status]}
                       </span>
-                      <span className="text-xs text-[#5b6b80]">
+                      <span className="text-xs text-[#64748b]">
                         {formatOrderDate(order.createdAt)}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleDetails(order.id)}
-                        className="rounded-full border border-[#c9d8e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#12233a] transition hover:border-[#0072bc]"
-                      >
-                        {isExpanded ? "Hide History" : "Details & History"}
-                      </button>
-                      {canCancel && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleCancelOrder(order.id)}
-                          className="rounded-full border border-[#f5c2c0] bg-white px-3 py-1.5 text-xs font-semibold text-[#b42318] transition hover:bg-[#fff1f0] disabled:opacity-50"
-                        >
-                          {isBusy ? "Cancelling..." : "Cancel Order"}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setReceiptOrder(order)}
-                        className="inline-flex items-center gap-1 rounded-full border border-[#c9d8e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#12233a] transition hover:border-[#0072bc]"
-                      >
-                        <PrinterIcon className="h-3.5 w-3.5" />
-                        <span>Receipt</span>
-                      </button>
-                      {order.items.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleReorderAll(order)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#0072bc] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0b4f99]"
-                        >
-                          <CartIcon className="h-3.5 w-3.5" />
-                          <span>Buy all again</span>
-                        </button>
-                      )}
-                    </div>
+                    <span className="text-sm font-extrabold text-[#12233a]">
+                      {formatPrice(order.total)}
+                    </span>
                   </div>
 
-                  <OrderFulfillmentTracker order={order} variant="compact" />
-
-                  {isExpanded && (
-                    <div className="border-b border-[#eef3f9] bg-[#f8fafd] px-4 py-3 text-xs">
-                      <p className="font-bold text-[#12233a]">Status History</p>
-                      {isBusy && !order.statusHistory?.length ? (
-                        <p className="mt-1 text-[#5b6b80]">Loading timeline...</p>
-                      ) : order.statusHistory && order.statusHistory.length > 0 ? (
-                        <ul className="mt-2 space-y-1.5">
-                          {order.statusHistory.map((entry, idx) => (
-                            <li
-                              key={entry.id ?? `${order.id}-hist-${idx}`}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-1.5 border border-[#e3e9f0]"
-                            >
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[entry.status]}`}
-                                >
-                                  {ORDER_STATUS_LABELS[entry.status]}
-                                </span>
-                                {entry.note && (
-                                  <span className="text-[#33465f]">{entry.note}</span>
-                                )}
-                              </div>
-                              <span className="text-[11px] text-[#5b6b80]">
-                                {formatOrderDate(entry.createdAt)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="mt-1 text-[#5b6b80]">
-                          Current status: {ORDER_STATUS_LABELS[status]} ({formatOrderDate(order.createdAt)})
-                        </p>
-                      )}
-                    </div>
-                  )}
-
+                  {/* Items */}
                   {order.items.length > 0 && (
-                    <ul className="divide-y divide-[#eef3f9] px-4">
+                    <ul className="divide-y divide-[#f1f5f9] px-5">
                       {order.items.map((item) => {
                         const cat = catalogById.get(String(item.id));
-                        const latestStock = cat?.stock ?? item.stock;
-                        const maxQty = getMaxCartQuantity({ stock: latestStock });
-                        const inCartQty =
-                          cartItems.find((c) => String(c.id) === String(item.id))?.quantity ?? 0;
-                        const outOfStock = maxQty <= 0;
-                        const atMax = !outOfStock && inCartQty >= maxQty;
                         return (
-                          <li key={`${order.id}-${item.itemId ?? item.id}`} className="flex items-center gap-3 py-3">
+                          <li
+                            key={`${order.id}-${item.itemId ?? item.id}`}
+                            className="flex items-center gap-3.5 py-3"
+                          >
                             <img
                               src={cat?.image ?? item.image}
                               alt={item.name}
@@ -399,51 +364,174 @@ export function OrderHistoryModal({
                                   e.currentTarget.src = item.fallbackImage;
                                 }
                               }}
-                              className="h-12 w-14 shrink-0 rounded-lg bg-[#f4f7fb] object-cover"
+                              className="h-11 w-12 shrink-0 rounded-lg border border-[#e3e9f0] bg-[#f8fafc] object-cover"
                             />
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-bold text-[#12233a]">{item.name}</p>
-                              <p className="text-xs text-[#5b6b80]">
+                              <p className="truncate text-sm font-semibold text-[#12233a]">
+                                {item.name}
+                              </p>
+                              <p className="text-xs text-[#64748b]">
                                 Qty: {item.quantity} &times; {formatPrice(item.price)}
                               </p>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className="text-sm font-bold text-[#12233a]">
-                                {formatPrice(item.price * item.quantity)}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={outOfStock || atMax}
-                                onClick={() => {
-                                  addItem(
-                                    { ...item, image: cat?.image ?? item.image, stock: latestStock },
-                                    1,
-                                  );
-                                  onNotify(`Added ${item.name} to your cart.`);
-                                }}
-                                className="rounded-full border border-[#c9d8e8] px-3 py-1 text-[11px] font-semibold text-[#12233a] hover:border-[#0072bc] disabled:cursor-not-allowed disabled:opacity-45"
-                              >
-                                {outOfStock ? "Out of stock" : atMax ? "Max in cart" : "Buy again"}
-                              </button>
-                            </div>
+                            <span className="text-sm font-bold text-[#12233a]">
+                              {formatPrice(item.price * item.quantity)}
+                            </span>
                           </li>
                         );
                       })}
                     </ul>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eef3f9] bg-[#f9fbfd] px-4 py-2.5 text-xs">
-                    <span className="text-[#5b6b80]">
-                      Subtotal: {formatPrice(order.subtotal)}
-                      {order.taxAmount && order.taxAmount > 0
-                        ? ` | Tax: ${formatPrice(order.taxAmount)}`
-                        : ""}
-                      {order.shippingAddress ? ` | Address: ${order.shippingAddress}` : ""}
-                      {order.notes ? ` | ${order.notes}` : ""}
-                    </span>
-                    <span className="text-sm font-extrabold text-[#12233a]">
-                      Total: {formatPrice(order.total)}
-                    </span>
+                  {/* Collapsible Details, Tracker, Breakdown & Status History */}
+                  {isExpanded && (
+                    <div className="space-y-3 border-t border-[#f1f5f9] bg-[#f8fafc] px-5 py-4 text-xs">
+                      <OrderFulfillmentTracker order={order} variant="compact" />
+
+                      <div className="grid gap-2 rounded-lg border border-[#e3e9f0] bg-white p-3 sm:grid-cols-2">
+                        <div>
+                          <p className="text-[11px] text-[#64748b]">Order Reference</p>
+                          <p className="font-mono text-[11px] font-semibold text-[#12233a] break-all">
+                            {order.orderNumber ?? order.id}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-[#64748b]">Breakdown</p>
+                          <p className="text-[#12233a]">
+                            Subtotal {formatPrice(order.subtotal)}
+                            {order.taxAmount && order.taxAmount > 0
+                              ? ` · Tax ${formatPrice(order.taxAmount)}`
+                              : ""}
+                            {order.shipping > 0
+                              ? ` · Delivery ${formatPrice(order.shipping)}`
+                              : ""}
+                          </p>
+                        </div>
+                        {order.shippingAddress && (
+                          <div className="sm:col-span-2">
+                            <p className="text-[11px] text-[#64748b]">Delivery Details</p>
+                            <p className="text-[#12233a]">
+                              {order.shippingAddress}
+                              {order.notes ? ` · ${order.notes}` : ""}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="font-bold text-[#12233a]">Status History</p>
+                        {isBusy && !order.statusHistory?.length ? (
+                          <p className="mt-1 text-[#5b6b80]">Loading timeline...</p>
+                        ) : order.statusHistory && order.statusHistory.length > 0 ? (
+                          <ul className="mt-2 space-y-1.5">
+                            {order.statusHistory.map((entry, idx) => (
+                              <li
+                                key={entry.id ?? `${order.id}-hist-${idx}`}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e3e9f0] bg-white px-3 py-1.5"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[entry.status]}`}
+                                  >
+                                    {ORDER_STATUS_LABELS[entry.status]}
+                                  </span>
+                                  {entry.note && (
+                                    <span className="text-[#33465f]">{entry.note}</span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] text-[#5b6b80]">
+                                  {formatOrderDate(entry.createdAt)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-1 text-[#5b6b80]">
+                            Current status: {ORDER_STATUS_LABELS[status]} (
+                            {formatOrderDate(order.createdAt)})
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Footer: Calm 1-line status + clean actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#f1f5f9] bg-[#fcfcfd] px-5 py-3">
+                    <p className="text-xs text-[#64748b]">
+                      <span>Stage: {schedule.currentStageLabel}</span>
+                      <span className="mx-1.5">&middot;</span>
+                      <span>
+                        {status === "shipped" || status === "delivered"
+                          ? `Shipped: ${schedule.shipDateFormatted}`
+                          : status === "cancelled"
+                            ? "Order cancelled"
+                            : `Ships: ${schedule.shipDateFormatted}`}
+                      </span>
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleDetails(order.id)}
+                        className="rounded-lg border border-[#cbd5e1] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e293b] transition hover:border-[#123C70]"
+                      >
+                        {isExpanded ? "Hide History" : "Details & History"}
+                      </button>
+
+                      {canCancel &&
+                        (confirmCancelId === order.id ? (
+                          <div className="inline-flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-semibold text-[#b42318]">
+                              Are you sure?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleCancelOrder(order.id)}
+                              className="rounded-lg bg-[#b42318] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#931c12] disabled:opacity-50"
+                            >
+                              {isBusy ? "Cancelling..." : "Confirm Cancel"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmCancelId(null)}
+                              className="rounded-lg border border-[#cbd5e1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#33465f]"
+                            >
+                              Keep
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmCancelId(order.id)}
+                            className="rounded-lg border border-[#f5c2c0] bg-white px-3 py-1.5 text-xs font-semibold text-[#b42318] transition hover:bg-[#fff1f0] disabled:opacity-50"
+                          >
+                            Cancel Order
+                          </button>
+                        ))}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenReceipt(order)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#cbd5e1] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e293b] transition hover:border-[#123C70]"
+                      >
+                        <PrinterIcon className="h-3.5 w-3.5" />
+                        <span>Receipt</span>
+                      </button>
+
+                      {order.items.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleReorderAll(order)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#123C70] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0E315C]"
+                        >
+                          <CartIcon className="h-3.5 w-3.5" />
+                          <span>Buy all again</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
@@ -451,47 +539,31 @@ export function OrderHistoryModal({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e3e9f0] bg-white px-6 py-3">
-          <div className="flex items-center gap-2 text-xs text-[#5b6b80]">
+        {ordersPagination.total_pages > 1 && (
+          <div className="flex items-center justify-between gap-2 border-t border-[#e3e9f0] bg-white px-6 py-3 text-xs text-[#5b6b80]">
             <span>
-              Page {ordersPagination.page} of {Math.max(1, ordersPagination.total_pages)}
+              Page {ordersPagination.page} of {ordersPagination.total_pages}
             </span>
-            {ordersPagination.total_pages > 1 && (
-              <>
-                <button
-                  type="button"
-                  disabled={page <= 1 || ordersLoading}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="rounded-full border border-[#c9d8e8] px-3 py-1 text-xs font-semibold text-[#12233a] disabled:opacity-40"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= ordersPagination.total_pages || ordersLoading}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="rounded-full border border-[#c9d8e8] px-3 py-1 text-xs font-semibold text-[#12233a] disabled:opacity-40"
-                >
-                  Next
-                </button>
-              </>
-            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1 || ordersLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="rounded-lg border border-[#c9d8e8] px-3 py-1 font-semibold text-[#12233a] disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={page >= ordersPagination.total_pages || ordersLoading}
+                onClick={() => setPage((p) => p + 1)}
+                className="rounded-lg border border-[#c9d8e8] px-3 py-1 font-semibold text-[#12233a] disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            disabled={ordersLoading}
-            onClick={() =>
-              void fetchMyOrders({
-                page,
-                limit: 10,
-                ...(statusFilter !== "all" ? { status: statusFilter } : {}),
-              })
-            }
-            className="rounded-full border border-[#c9d8e8] px-3.5 py-1.5 text-xs font-semibold text-[#12233a] hover:border-[#0072bc] disabled:opacity-50"
-          >
-            {ordersLoading ? "Refreshing..." : "Refresh"}
-          </button>
-        </div>
+        )}
       </div>
 
       <OrderReceiptModal

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchCategories, fetchProducts } from "./api/products";
+import { fetchPublicTaxSettingsApi } from "./api/tax";
 import { AdminPanel, type AdminTab } from "./components/AdminPanel";
 import { AuthModal } from "./components/AuthModal";
 import { CartDrawer } from "./components/CartDrawer";
@@ -11,6 +12,7 @@ import { Header } from "./components/Header";
 import { Hero } from "./components/Hero";
 import { CheckIcon, CloseIcon, CartIcon, LockIcon, MapPinIcon, ShieldIcon } from "./components/Icons";
 import { OrderHistoryModal } from "./components/OrderHistoryModal";
+import { OrderReceiptModal } from "./components/OrderReceiptModal";
 import { ProductCard } from "./components/ProductCard";
 import { QuickViewModal } from "./components/QuickViewModal";
 import { SearchFilters } from "./components/SearchFilters";
@@ -20,7 +22,7 @@ import { formatPrice } from "./format";
 import { useAuthStore } from "./store/authStore";
 import { getMaxCartQuantity, selectCount, useCartStore } from "./store/cartStore";
 import { useRecentStore } from "./store/recentStore";
-import type { Product, SortOption } from "./types";
+import type { Product, PurchaseOrder, SortOption } from "./types";
 
 export default function App() {
   const [query, setQuery] = useState("");
@@ -35,6 +37,7 @@ export default function App() {
   const [visibleLimit, setVisibleLimit] = useState(24);
   const [cartOpen, setCartOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
+  const [completedReceiptOrder, setCompletedReceiptOrder] = useState<PurchaseOrder | null>(null);
   const [adminOpen, setAdminOpen] = useState(() => window.location.hash === "#admin");
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>("products");
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
@@ -46,6 +49,7 @@ export default function App() {
 
   const currentUser = useAuthStore((s) => s.currentUser);
   const isHydrating = useAuthStore((s) => s.isHydrating);
+  const openAuthModal = useAuthStore((s) => s.openAuthModal);
   const consumePendingAction = useAuthStore((s) => s.consumePendingAction);
   const hydrateSession = useAuthStore((s) => s.hydrateSession);
   const addItem = useCartStore((s) => s.addItem);
@@ -79,6 +83,22 @@ export default function App() {
     void hydrateSession();
   }, [hydrateSession]);
 
+  // Support password reset deep links: /reset-password?token=...
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const resetTok = sp.get("token")?.trim();
+    if (
+      resetTok &&
+      (window.location.pathname.includes("reset-password") ||
+        window.location.hash.includes("reset-password"))
+    ) {
+      openAuthModal({
+        mode: "reset",
+        resetToken: resetTok,
+      });
+    }
+  }, [openAuthModal]);
+
   useEffect(() => {
     if (cartError) {
       setToast(cartError);
@@ -100,6 +120,13 @@ export default function App() {
   const { data: apiCategories } = useQuery({
     queryKey: ["categories"],
     queryFn: async () => (await fetchCategories()) ?? [],
+  });
+
+  const { data: publicTaxSettings } = useQuery({
+    queryKey: ["tax-settings"],
+    queryFn: () => fetchPublicTaxSettingsApi().catch(() => null),
+    staleTime: 60_000,
+    retry: false,
   });
 
   useEffect(() => {
@@ -134,15 +161,23 @@ export default function App() {
     const q = query.trim().toLowerCase();
     const min = minPrice.trim() ? Number(minPrice) : null;
     const max = maxPrice.trim() ? Number(maxPrice) : null;
+    const validMin = min !== null && Number.isFinite(min) && min >= 0 ? min : null;
+    const validMax = max !== null && Number.isFinite(max) && max >= 0 ? max : null;
+    const hasInvalidRange =
+      (min !== null && (!Number.isFinite(min) || min < 0)) ||
+      (max !== null && (!Number.isFinite(max) || max < 0)) ||
+      (validMin !== null && validMax !== null && validMin > validMax);
+
     const list = (data ?? []).filter(
       (p) =>
         (!category || p.category === category) &&
         (!brand || (p.brand ?? "").trim() === brand) &&
         (!inStockOnly || getMaxCartQuantity(p) > 0) &&
-        (min === null || !Number.isFinite(min) || p.price >= min) &&
-        (max === null || !Number.isFinite(max) || p.price <= max) &&
+        (hasInvalidRange || validMin === null || p.price >= validMin) &&
+        (hasInvalidRange || validMax === null || p.price <= validMax) &&
         (!q ||
           p.name.toLowerCase().includes(q) ||
+          (p.sku ?? "").toLowerCase().includes(q) ||
           (p.brand ?? "").toLowerCase().includes(q) ||
           p.description.toLowerCase().includes(q) ||
           p.category.toLowerCase().includes(q)),
@@ -225,6 +260,16 @@ export default function App() {
     setToast(message);
   };
 
+  const scrollToAllProducts = useCallback(() => {
+    window.setTimeout(() => {
+      requestAnimationFrame(() => {
+        const el =
+          document.getElementById("all-products") ?? document.getElementById("catalog");
+        el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      });
+    }, 35);
+  }, []);
+
   const resetFilters = () => {
     setQuery("");
     setCategory("");
@@ -234,6 +279,7 @@ export default function App() {
     setInStockOnly(false);
     setSortBy("featured");
     setVisibleLimit(24);
+    scrollToAllProducts();
   };
 
   const hasActiveFilters = Boolean(
@@ -325,7 +371,9 @@ export default function App() {
             {data && data.length > 0 && !query && !category && !brand && !minPrice && !maxPrice && !inStockOnly && (
               <Showcase
                 products={data}
+                taxSettings={publicTaxSettings}
                 onSelectCategory={setCategory}
+                onSelectBrand={setBrand}
                 onApplyBudget={(min, max) => {
                   setMinPrice(min);
                   setMaxPrice(max);
@@ -538,6 +586,7 @@ export default function App() {
                               <ProductCard
                                 key={p.id}
                                 product={p}
+                                taxSettings={publicTaxSettings}
                                 onAddToCart={(prod) => handleAddToCart(prod, 1)}
                                 onQuickView={setQuickViewProduct}
                                 onNotify={(msg) => setToast(msg)}
@@ -677,14 +726,26 @@ export default function App() {
         <CartDrawer
           products={data}
           onClose={closeCart}
-          onViewHistory={() => setOrdersOpen(true)}
-          onOrderCompleted={() => {
+          onOrderCompleted={(order) => {
+            setCartOpen(false);
+            setCompletedReceiptOrder(order);
+            setToast(`Order ${order.id} placed!`);
             void queryClient.invalidateQueries({ queryKey: ["products"] });
             void queryClient.invalidateQueries({ queryKey: ["admin-products"] });
             void queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
           }}
         />
       )}
+
+      <OrderReceiptModal
+        order={completedReceiptOrder}
+        confirmedBanner
+        onClose={() => setCompletedReceiptOrder(null)}
+        onViewOrders={() => {
+          setCompletedReceiptOrder(null);
+          setOrdersOpen(true);
+        }}
+      />
 
       <OrderHistoryModal
         open={ordersOpen}
@@ -772,16 +833,28 @@ export default function App() {
         />
       )}
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-16 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#0072bc] px-5 py-2.5 text-xs font-semibold text-white shadow-xl md:bottom-5"
-        >
-          <CheckIcon className="h-3.5 w-3.5 text-[#ffc72c]" />
-          <span>{toast}</span>
-        </div>
-      )}
+      {toast && (() => {
+        const isErrorToast =
+          /^(unable|could not|failed|error|only \d+ unit|request failed|insufficient|cannot|you must|please |.*out of stock|.*unavailable|.*exceeds|.*invalid|.*denied|.*forbidden|.*limit|.*not found)/i.test(
+            toast.trim(),
+          );
+        return (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`fixed bottom-16 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-white shadow-xl md:bottom-5 ${
+              isErrorToast ? "bg-[#B42318]" : "bg-[#0072bc]"
+            }`}
+          >
+            {isErrorToast ? (
+              <CloseIcon className="h-3.5 w-3.5 text-[#ffd1d1]" />
+            ) : (
+              <CheckIcon className="h-3.5 w-3.5 text-[#ffc72c]" />
+            )}
+            <span>{toast}</span>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -44,6 +44,8 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
   const [rateDefault, setRateDefault] = useState(false);
   const [rateActive, setRateActive] = useState(true);
   const [rateError, setRateError] = useState<string | null>(null);
+  const [confirmApplyGlobal, setConfirmApplyGlobal] = useState(false);
+  const [confirmDeleteRateId, setConfirmDeleteRateId] = useState<string | null>(null);
 
   useEffect(() => {
     const s = settingsQuery.data;
@@ -101,6 +103,7 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
     },
     onSuccess: (res) => {
       setSettingsError(null);
+      setConfirmApplyGlobal(false);
       invalidateTax();
       onNotify(res?.message || "Applied tax configuration to all products.");
     },
@@ -175,7 +178,7 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
         <div>
           <h2 className="text-base font-bold text-[#12233a]">Global Tax Settings</h2>
           <p className="text-xs text-[#5b6b80]">
-            Configure store-wide VAT / tax defaults (`GET` &amp; `PUT /admin/tax/settings`) or push to all products.
+            Configure store-wide VAT / tax defaults or push to all products.
           </p>
         </div>
 
@@ -219,7 +222,7 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
               checked={priceIncludesTax}
               onChange={(e) => setPriceIncludesTax(e.target.checked)}
             />
-            Listed product prices already include tax (`price_includes_tax`)
+            Listed product prices already include tax
           </label>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -271,17 +274,37 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
             <label htmlFor="admin-global-tax-type" className="block text-xs font-semibold text-[#33465f]">
               Tax Label / Type (for global apply)
             </label>
-            <input
+            <select
               id="admin-global-tax-type"
-              type="text"
-              value={globalTaxType}
-              onChange={(e) => setGlobalTaxType(e.target.value)}
-              placeholder="VAT"
+              value={["VAT", "GST", "Sales Tax", "Service Tax"].includes(globalTaxType) ? globalTaxType : "CUSTOM"}
+              onChange={(e) => {
+                if (e.target.value === "CUSTOM") {
+                  setGlobalTaxType("");
+                } else {
+                  setGlobalTaxType(e.target.value);
+                }
+              }}
               className={inputClass}
-            />
+            >
+              <option value="VAT">VAT</option>
+              <option value="GST">GST</option>
+              <option value="Sales Tax">Sales Tax</option>
+              <option value="Service Tax">Service Tax</option>
+              <option value="CUSTOM">Custom label...</option>
+            </select>
+            {!["VAT", "GST", "Sales Tax", "Service Tax"].includes(globalTaxType) && (
+              <input
+                type="text"
+                aria-label="Custom tax label"
+                value={globalTaxType}
+                onChange={(e) => setGlobalTaxType(e.target.value)}
+                placeholder="Enter tax label"
+                className={inputClass}
+              />
+            )}
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="flex flex-wrap items-center gap-2 pt-2">
             <button
               type="button"
               disabled={saveSettingsMutation.isPending}
@@ -290,14 +313,35 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
             >
               {saveSettingsMutation.isPending ? "Saving..." : "Save Global Settings"}
             </button>
-            <button
-              type="button"
-              disabled={applyGlobalMutation.isPending}
-              onClick={() => applyGlobalMutation.mutate()}
-              className="rounded-full border border-[#0072bc] bg-white px-5 py-2 text-xs font-semibold text-[#0072bc] hover:bg-[#eef6fc] disabled:opacity-60"
-            >
-              {applyGlobalMutation.isPending ? "Applying..." : "Apply Tax to All Products"}
-            </button>
+            {confirmApplyGlobal ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={applyGlobalMutation.isPending}
+                  onClick={() => applyGlobalMutation.mutate()}
+                  className="rounded-full bg-[#123C70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0E315C] disabled:opacity-60"
+                >
+                  {applyGlobalMutation.isPending ? "Applying..." : "Confirm Apply to All"}
+                </button>
+                <button
+                  type="button"
+                  disabled={applyGlobalMutation.isPending}
+                  onClick={() => setConfirmApplyGlobal(false)}
+                  className="rounded-full border border-[#c9d8e8] bg-white px-3 py-2 text-xs font-semibold text-[#5b6b80]"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={applyGlobalMutation.isPending}
+                onClick={() => setConfirmApplyGlobal(true)}
+                className="rounded-full border border-[#0072bc] bg-white px-5 py-2 text-xs font-semibold text-[#0072bc] hover:bg-[#eef6fc] disabled:opacity-60"
+              >
+                Apply Tax to All Products
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -307,7 +351,7 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
         <div>
           <h2 className="text-base font-bold text-[#12233a]">Tax Rates</h2>
           <p className="text-xs text-[#5b6b80]">
-            Create and manage reusable tax rates (`/admin/tax/rates`).
+            Create and manage reusable store tax rates.
           </p>
         </div>
 
@@ -429,14 +473,37 @@ export function AdminTaxTab({ onNotify }: AdminTaxTabProps) {
                   >
                     Edit
                   </button>
-                  <button
-                    type="button"
-                    disabled={deleteRateMutation.isPending}
-                    onClick={() => deleteRateMutation.mutate(r.id)}
-                    className="rounded-full border border-red-200 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-50"
-                  >
-                    Delete
-                  </button>
+                  {confirmDeleteRateId === r.id ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={deleteRateMutation.isPending}
+                        onClick={() => {
+                          deleteRateMutation.mutate(r.id);
+                          setConfirmDeleteRateId(null);
+                        }}
+                        className="rounded-full bg-red-600 px-2.5 py-1 font-semibold text-white hover:bg-red-700"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteRateId(null)}
+                        className="rounded-full border border-[#c9d8e8] px-2.5 py-1 font-semibold text-[#5b6b80]"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={deleteRateMutation.isPending}
+                      onClick={() => setConfirmDeleteRateId(r.id)}
+                      className="rounded-full border border-red-200 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-50"
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
               </li>
             ))}

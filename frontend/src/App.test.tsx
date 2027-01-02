@@ -39,6 +39,8 @@ vi.mock("./api/checkout", async () => {
     applyPromoApi: vi.fn(),
     fetchCheckoutSummaryApi: vi.fn(),
     checkoutOrderApi: vi.fn(),
+    initiateFonepayApi: vi.fn(),
+    verifyFonepayStatusApi: vi.fn(),
   };
 });
 vi.mock("./api/orders");
@@ -199,6 +201,21 @@ describe("App", () => {
       mockServerCart = [];
       return created;
     });
+    vi.mocked(checkoutApi.initiateFonepayApi).mockImplementation(async ({ amount }) => ({
+      prn: "UMFP-TEST01",
+      amount,
+      merchantCode: "URBANMARKET_NP",
+      qrPayload: `fonepay://pay?pa=URBANMARKET_NP&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&prn=UMFP-TEST01`,
+      intentUri: `https://fonepay.com/intent-pay?pa=URBANMARKET_NP&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&tr=UMFP-TEST01`,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      isPreview: true,
+    }));
+    vi.mocked(checkoutApi.verifyFonepayStatusApi).mockResolvedValue({
+      status: "paid",
+      transactionId: "TXN-UMFP-TEST01",
+      message: "Verified in UI staging preview mode.",
+      isPreview: true,
+    });
 
     const cartSnapshot = () => {
       const subtotal = mockServerCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -257,6 +274,21 @@ describe("App", () => {
       mockServerOrders = [created, ...mockServerOrders];
       mockServerCart = [];
       return created;
+    });
+    vi.mocked(checkoutApi.initiateFonepayApi).mockImplementation(async ({ amount }) => ({
+      prn: "UMFP-TEST01",
+      amount,
+      merchantCode: "URBANMARKET_NP",
+      qrPayload: `fonepay://pay?pa=URBANMARKET_NP&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&prn=UMFP-TEST01`,
+      intentUri: `https://fonepay.com/intent-pay?pa=URBANMARKET_NP&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&tr=UMFP-TEST01`,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      isPreview: true,
+    }));
+    vi.mocked(checkoutApi.verifyFonepayStatusApi).mockResolvedValue({
+      status: "paid",
+      transactionId: "TXN-UMFP-TEST01",
+      message: "Verified in UI staging preview mode.",
+      isPreview: true,
     });
     vi.mocked(ordersApi.fetchOrdersApi).mockImplementation(async (params) => {
       const list = params?.status
@@ -432,26 +464,32 @@ describe("App", () => {
       password: "secret123",
     });
 
-    // Guest cart item is preserved; require choosing delivery region/city/area before buying
+    // Guest cart item is preserved; require saving delivery address & phone before buying
     const unlockedCart = screen.getByRole("complementary", { name: /shopping cart/i });
     expect(within(unlockedCart).getByText("Wireless Headphones")).toBeInTheDocument();
     await user.click(within(unlockedCart).getByRole("button", { name: /proceed to pay/i }));
     expect(
-      within(unlockedCart).getByText(/choose your delivery region, city, and area before buying/i),
+      within(unlockedCart).getByText(/choose and save your delivery address before buying/i),
     ).toBeInTheDocument();
 
-    // Select Bagmati Province -> Kathmandu -> Kathmandu Center (New Road) and verify fee
+    // Fill phone + Bagmati Province -> Kathmandu -> Kathmandu Center (New Road) + address + SAVE
+    await user.type(within(unlockedCart).getByLabelText(/phone number/i), "9841000000");
     await user.selectOptions(within(unlockedCart).getByLabelText(/^region$/i), "Bagmati Province");
     await user.selectOptions(within(unlockedCart).getByLabelText(/^city$/i), "Kathmandu");
     await user.selectOptions(within(unlockedCart).getByLabelText(/^area$/i), "Kathmandu Center (New Road)");
     expect(within(unlockedCart).getByText(/delivery fee: rs\. 60/i)).toBeInTheDocument();
+    await user.type(within(unlockedCart).getByLabelText(/^address$/i), "House 12, New Road");
+    await user.click(within(unlockedCart).getByRole("button", { name: /^save$/i }));
 
     await user.click(within(unlockedCart).getByRole("button", { name: /proceed to pay/i }));
 
-    expect(await within(unlockedCart).findByText(/order confirmed/i)).toBeInTheDocument();
+    // Cart closes once placed and receipt opens with Order Confirmed + View Order History
+    const receiptDialog = await screen.findByRole("dialog", { name: /order um-/i });
+    expect(within(receiptDialog).getByText(/order confirmed/i)).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: /shopping cart/i })).not.toBeInTheDocument();
 
-    // Open Purchase History directly from confirmation card and test Buy again
-    await user.click(within(unlockedCart).getByRole("button", { name: /view order history/i }));
+    // Open Purchase History directly from receipt confirmation and test Buy all again
+    await user.click(within(receiptDialog).getByRole("button", { name: /view order history/i }));
     const historyDialog = await screen.findByRole("dialog", { name: /purchase history/i });
     expect(await within(historyDialog).findByText("Wireless Headphones")).toBeInTheDocument();
     expect(within(historyDialog).getByText(/active spend/i)).toBeInTheDocument();
@@ -555,17 +593,14 @@ describe("App", () => {
     expect(await screen.findByText(/store management dashboard/i)).toBeInTheDocument();
     expect(await screen.findByText("14")).toBeInTheDocument();
 
-    // Open New Product dialog and submit with CG Digital style details
+    // Open New Product dialog and submit backend-supported product fields
     await user.click(screen.getByRole("button", { name: /\+ new product/i }));
     const dialog = screen.getByRole("dialog", { name: /create new product/i });
     await user.type(within(dialog).getByLabelText(/product name/i), "Ceramic Mug");
     await user.type(within(dialog).getByLabelText(/price/i), "1200");
     await user.type(within(dialog).getByLabelText(/category/i), "Home");
-    await user.type(within(dialog).getByLabelText(/brand/i), "UrbanCraft");
-    await user.type(within(dialog).getByLabelText(/highlight 1/i), "Microwave safe glaze");
-    await user.type(within(dialog).getByLabelText(/specification 1 label/i), "Capacity");
-    await user.type(within(dialog).getByLabelText(/specification 1 value/i), "350 ml");
-    await user.type(within(dialog).getByLabelText(/warranty coverage/i), "6 Months Replacement");
+    await user.type(within(dialog).getByLabelText(/sku \/ model/i), "HOME-MUG-1");
+    await user.type(within(dialog).getByLabelText(/^description$/i), "Microwave safe glaze ceramic mug.");
     await user.click(within(dialog).getByRole("button", { name: /create product/i }));
 
     expect(adminApi.createAdminProduct).toHaveBeenCalledWith(
@@ -573,12 +608,8 @@ describe("App", () => {
         name: "Ceramic Mug",
         price: 1200,
         category: "Home",
-        description: expect.stringContaining("[Brand]\nUrbanCraft"),
-      }),
-    );
-    expect(adminApi.createAdminProduct).toHaveBeenCalledWith(
-      expect.objectContaining({
-        description: expect.stringContaining("Capacity: 350 ml"),
+        sku: "HOME-MUG-1",
+        description: "Microwave safe glaze ceramic mug.",
       }),
     );
 
@@ -675,7 +706,7 @@ describe("App", () => {
     expect(await screen.findByText(/store management dashboard/i)).toBeInTheDocument();
   });
 
-  it("allows naming the cart and displays the custom name in the header and drawer", async () => {
+  it("shows My Cart without a rename option in the cart drawer", async () => {
     const user = userEvent.setup();
     renderApp();
     await screen.findAllByRole("article");
@@ -683,14 +714,8 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: /^cart, 0 items/i }));
     const cart = screen.getByRole("complementary", { name: /shopping cart/i });
 
-    await user.click(within(cart).getByRole("button", { name: /rename/i }));
-    const input = within(cart).getByLabelText(/cart name/i);
-    await user.clear(input);
-    await user.type(input, "Desk Setup");
-    await user.click(within(cart).getByRole("button", { name: /save/i }));
-
-    expect(within(cart).getByRole("heading", { name: /desk setup/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^cart, 0 items/i })).toHaveTextContent("Desk Setup");
+    expect(within(cart).getByRole("heading", { name: /my cart/i })).toBeInTheDocument();
+    expect(within(cart).queryByRole("button", { name: /rename/i })).not.toBeInTheDocument();
   });
 
   it("navigates hero discount slides with next and previous arrows", async () => {
@@ -722,7 +747,7 @@ describe("App", () => {
     setTokens("buyer-acc", "buyer-ref");
     vi.mocked(authApi.getProfileApi).mockResolvedValueOnce(buyer);
     vi.mocked(api.fetchProducts).mockImplementation(async () => [buildSpeaker()]);
-    vi.mocked(ordersApi.createOrderApi).mockImplementationOnce(async ({ shipping_address, notes }) => {
+    vi.mocked(checkoutApi.checkoutOrderApi).mockImplementationOnce(async ({ notes }) => {
       speakerStock = 0;
       const created: PurchaseOrder = {
         id: "UM-301001",
@@ -730,17 +755,33 @@ describe("App", () => {
         cartName: "Order",
         items: [{ ...buildSpeaker(), stock: 3, quantity: 3 }],
         subtotal: 11499 * 3,
-        shipping: 0,
-        total: 11499 * 3,
+        shipping: 60,
+        total: 11499 * 3 + 60,
         createdAt: new Date().toISOString(),
         status: "pending",
-        shippingAddress: shipping_address,
+        paymentMethod: "Cash on Delivery",
+        shippingAddress: "Lakeside Road 4, Lakeside (Baidam), Pokhara",
         notes,
         userEmail: buyer.email,
       };
       mockServerOrders = [created, ...mockServerOrders];
       mockServerCart = [];
       return created;
+    });
+    vi.mocked(checkoutApi.initiateFonepayApi).mockImplementation(async ({ amount }) => ({
+      prn: "UMFP-TEST01",
+      amount,
+      merchantCode: "URBANMARKET_NP",
+      qrPayload: `fonepay://pay?pa=URBANMARKET_NP&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&prn=UMFP-TEST01`,
+      intentUri: `https://fonepay.com/intent-pay?pa=URBANMARKET_NP&pn=UrbanMarket&am=${amount.toFixed(2)}&cu=NPR&tr=UMFP-TEST01`,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      isPreview: true,
+    }));
+    vi.mocked(checkoutApi.verifyFonepayStatusApi).mockResolvedValue({
+      status: "paid",
+      transactionId: "TXN-UMFP-TEST01",
+      message: "Verified in UI staging preview mode.",
+      isPreview: true,
     });
     useAuthStore.setState({ currentUser: buyer });
 
@@ -764,23 +805,27 @@ describe("App", () => {
     });
     expect(increaseBtn).toBeDisabled();
 
+    await user.type(within(cart).getByLabelText(/phone number/i), "9841000001");
     await user.selectOptions(within(cart).getByLabelText(/^region$/i), "Gandaki Province");
     await user.selectOptions(within(cart).getByLabelText(/^city$/i), "Pokhara");
     await user.selectOptions(within(cart).getByLabelText(/^area$/i), "Lakeside (Baidam)");
     expect(within(cart).getByText(/delivery to lakeside/i)).toBeInTheDocument();
+    await user.type(within(cart).getByLabelText(/^address$/i), "Lakeside Road 4");
+    await user.click(within(cart).getByRole("button", { name: /^save$/i }));
 
     await user.click(within(cart).getByRole("button", { name: /proceed to pay/i }));
-    expect(await within(cart).findByText(/order confirmed/i)).toBeInTheDocument();
-    expect(within(cart).getByText(/scheduled ship date/i)).toBeInTheDocument();
-    expect(
-      within(cart).getByRole("list", { name: /order fulfillment timeline/i }),
-    ).toBeInTheDocument();
-    expect(within(cart).getByText(/processing/i)).toBeInTheDocument();
+    const receiptDialog = await screen.findByRole("dialog", { name: /order um-/i });
+    expect(within(receiptDialog).getByText(/order confirmed/i)).toBeInTheDocument();
+    expect(within(receiptDialog).getByText(/est\. dispatch:/i)).toBeInTheDocument();
 
-    await user.click(within(cart).getByRole("button", { name: /view order history/i }));
+    await user.click(within(receiptDialog).getByRole("button", { name: /view order history/i }));
     const historyDialog = await screen.findByRole("dialog", { name: /purchase history/i });
     expect(await within(historyDialog).findByText(/stage: pending/i)).toBeInTheDocument();
     expect(within(historyDialog).getByText(/ships:/i)).toBeInTheDocument();
+    await user.click(within(historyDialog).getByRole("button", { name: /details & history/i }));
+    expect(
+      within(historyDialog).getByRole("list", { name: /order fulfillment steps/i }),
+    ).toBeInTheDocument();
     await user.click(within(historyDialog).getByRole("button", { name: /close purchase history/i }));
 
     const refreshedBtn = await screen.findByRole("button", {
@@ -908,13 +953,17 @@ describe("App", () => {
     expect(within(cart).getByText(/^cash on delivery \(cod\)$/i)).toBeInTheDocument();
     await user.click(within(cart).getByRole("button", { name: /proceed to pay/i }));
 
-    expect(await within(cart).findByText(/order confirmed/i)).toBeInTheDocument();
     const receiptDialog = await screen.findByRole("dialog", { name: /order um-/i });
+    expect(within(receiptDialog).getByText(/order confirmed/i)).toBeInTheDocument();
+    expect(within(receiptDialog).getByText(/abbreviated tax invoice/i)).toBeInTheDocument();
+    expect(within(receiptDialog).getByText(/particulars/i)).toBeInTheDocument();
+    expect(within(receiptDialog).getByText(/net amount \(npr\)/i)).toBeInTheDocument();
     expect(within(receiptDialog).getByText(/cash on delivery/i)).toBeInTheDocument();
     expect(within(receiptDialog).getByText(/9841000000/)).toBeInTheDocument();
     await user.click(within(receiptDialog).getByRole("button", { name: /close receipt/i }));
-    await user.click(within(cart).getByRole("button", { name: /view receipt/i }));
-    expect(screen.getByRole("dialog", { name: /order um-/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^cart, 0 items/i }));
+    const emptyCart = screen.getByRole("complementary", { name: /shopping cart/i });
+    expect(within(emptyCart).getByText(/your cart is empty/i)).toBeInTheDocument();
   });
 
   it("allows admins to view order revenue KPIs and manage tax settings", async () => {
@@ -986,15 +1035,11 @@ describe("App", () => {
     expect(within(dialog).getByRole("heading", { name: "Wireless Headphones" })).toBeInTheDocument();
   });
 
-  it("supports the CG Digital product detail view tabs, spec filter, and Buy now", async () => {
+  it("supports the product detail view tabs, spec filter, and Buy now", async () => {
     vi.mocked(api.fetchProducts).mockResolvedValue([
       {
         ...PRODUCTS[0],
-        brand: "CG Digital",
-        highlights: ["Active noise canceling", "30-hour battery life"],
-        specs: ["Driver: 40mm Beryllium", "Battery: 30 Hours", "Charging: USB-C Fast Charge"],
-        warranty: "1 Year Brand Warranty",
-        deliveryInfo: "Free delivery inside Kathmandu Valley",
+        sku: "ELEC-001",
       },
       PRODUCTS[1],
     ]);
@@ -1010,14 +1055,12 @@ describe("App", () => {
     await user.click(within(card!).getByRole("button", { name: /quick view wireless headphones/i }));
 
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("At a glance")).toBeInTheDocument();
-    expect(within(dialog).getAllByText("40mm Beryllium").length).toBeGreaterThan(0);
-    expect(within(dialog).getAllByText("1 Year Brand Warranty").length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText("ELEC-001").length).toBeGreaterThan(0);
     expect(within(dialog).getByText("You might also like")).toBeInTheDocument();
 
     const specInput = within(dialog).getByLabelText("Find a specification");
-    await user.type(specInput, "Charging");
-    expect(within(dialog).getAllByText("USB-C Fast Charge").length).toBeGreaterThan(0);
+    await user.type(specInput, "ELEC-001");
+    expect(within(dialog).getAllByText("SKU / Model").length).toBeGreaterThan(0);
 
     await user.click(within(dialog).getByRole("button", { name: /^Buy now$/i }));
     const cartDrawer = await screen.findByLabelText(/shopping cart/i);
@@ -1053,5 +1096,93 @@ describe("App", () => {
 
     const recentSection = screen.getByRole("region", { name: /recently viewed products/i });
     expect(within(recentSection).getByText("Wireless Headphones")).toBeInTheDocument();
+  });
+
+  it("supports SKU search, forgot password link, and footer info dialogs", async () => {
+    vi.mocked(api.fetchProducts).mockResolvedValue([
+      { ...PRODUCTS[0], sku: "WORK-001", brand: "UrbanSound" },
+      { ...PRODUCTS[1], sku: "WATCH-002", brand: "TimeCraft" },
+    ]);
+    vi.mocked(authApi.forgotPasswordApi).mockResolvedValueOnce(
+      "If an account with that email exists, a password reset link has been sent.",
+    );
+
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    // Search by SKU filters main catalog grid
+    await user.type(screen.getByLabelText(/search products/i), "WORK-001");
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Wireless Headphones" })).toBeInTheDocument();
+
+    // Forgot password flow inside AuthModal
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    const authDialog = screen.getByRole("dialog");
+    await user.click(within(authDialog).getByRole("button", { name: /forgot password\?/i }));
+    await user.type(within(authDialog).getByLabelText(/email address/i), "buyer@example.com");
+    await user.click(
+      within(authDialog).getByRole("button", { name: /send password reset link/i }),
+    );
+    expect(authApi.forgotPasswordApi).toHaveBeenCalledWith("buyer@example.com");
+    expect(await within(authDialog).findByText(/password reset link has been sent/i)).toBeInTheDocument();
+    await user.click(within(authDialog).getByRole("button", { name: /close authentication modal/i }));
+
+    // Footer Help Center dialog opens cleanly
+    await user.click(screen.getByRole("button", { name: /^help center$/i }));
+    const helpDialog = screen.getByRole("dialog", { name: /help center/i });
+    expect(within(helpDialog).getByText(/placing an order/i)).toBeInTheDocument();
+  });
+
+  it("supports Fonepay Dynamic QR and Intent QR checkout flow", async () => {
+    const buyer = { id: "u3", name: "Maya Thapa", email: "maya@example.com", role: "user" };
+    setTokens("maya-acc", "maya-ref");
+    vi.mocked(authApi.getProfileApi).mockResolvedValueOnce(buyer);
+    useAuthStore.setState({ currentUser: buyer });
+
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    await user.click(screen.getByRole("button", { name: /add wireless headphones to cart/i }));
+    await user.click(screen.getByRole("button", { name: /^cart, 1 item/i }));
+    const cart = screen.getByRole("complementary", { name: /shopping cart/i });
+
+    await user.type(within(cart).getByLabelText(/phone number/i), "9841000002");
+    await user.selectOptions(within(cart).getByLabelText(/^region$/i), "Bagmati Province");
+    await user.selectOptions(within(cart).getByLabelText(/^city$/i), "Kathmandu");
+    await user.selectOptions(within(cart).getByLabelText(/^area$/i), "Kathmandu Center (New Road)");
+    await user.type(within(cart).getByLabelText(/^address$/i), "House 88, New Road");
+    await user.click(within(cart).getByRole("button", { name: /^save$/i }));
+
+    await user.click(within(cart).getByRole("radio", { name: /fonepay qr/i }));
+    await user.click(within(cart).getByRole("button", { name: /pay via fonepay qr/i }));
+
+    const fonepayDialog = await screen.findByRole("dialog", { name: /fonepay qr checkout/i });
+    expect(within(fonepayDialog).getByRole("img", { name: /fonepay dynamic qr/i })).toBeInTheDocument();
+
+    await user.click(within(fonepayDialog).getByRole("tab", { name: /intent qr/i }));
+    expect(within(fonepayDialog).getByRole("link", { name: /open fonepay \/ banking app/i })).toBeInTheDocument();
+
+    await user.click(within(fonepayDialog).getByRole("button", { name: /simulate & verify payment/i }));
+    const fonepayReceipt = await screen.findByRole("dialog", { name: /order umfp-/i });
+    expect(within(fonepayReceipt).getByText(/order confirmed/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^cart, 0 items/i })).toBeInTheDocument();
+  });
+
+  it("scrolls to top cleanly when UrbanMarket logo is clicked without adding #top to the URL", async () => {
+    const scrollToSpy = vi.fn();
+    Object.defineProperty(window, "scrollTo", { value: scrollToSpy, writable: true, configurable: true });
+    window.history.replaceState(null, "", "/#top");
+
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    const banner = screen.getByRole("banner");
+    await user.click(within(banner).getByRole("button", { name: /urbanmarket/i }));
+
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(window.location.hash).toBe("");
   });
 });

@@ -50,6 +50,16 @@ export function SearchFilters({
 }: SearchFiltersProps) {
   const cid = (name: string) => (idPrefix ? `${idPrefix}-${name}` : name);
 
+  const minVal = minPrice.trim() !== "" ? Number(minPrice) : null;
+  const maxVal = maxPrice.trim() !== "" ? Number(maxPrice) : null;
+  const priceError =
+    (minVal !== null && (!Number.isFinite(minVal) || minVal < 0)) ||
+    (maxVal !== null && (!Number.isFinite(maxVal) || maxVal < 0))
+      ? "Price filters cannot be negative."
+      : minVal !== null && maxVal !== null && minVal > maxVal
+        ? "Minimum price cannot be greater than maximum price."
+        : null;
+
   return (
     <form
       aria-label="Filter products"
@@ -154,6 +164,12 @@ export function SearchFilters({
             />
           </div>
         </div>
+
+        {priceError && (
+          <p role="alert" className="text-[11px] font-medium text-[#B42318]">
+            {priceError}
+          </p>
+        )}
 
         <ul className="space-y-1 pt-0.5">
           {PRICE_PRESETS.map((preset) => {

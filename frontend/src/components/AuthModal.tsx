@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useAuthStore } from "../store/authStore";
+import { type AuthMode, useAuthStore } from "../store/authStore";
 import { CartIcon, CheckIcon, CloseIcon, EyeIcon } from "./Icons";
 
 interface AuthModalProps {
@@ -14,26 +14,43 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
     modalOpen,
     modalMode,
     modalReason,
+    resetToken,
     closeAuthModal,
     setModalMode,
     signIn,
     signUp,
+    forgotPassword,
+    resetPassword,
   } = useAuthStore();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [tokenInput, setTokenInput] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const firstInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!modalOpen) return;
+    if (!modalOpen) {
+      setPassword("");
+      setConfirmPassword("");
+      setShowPassword(false);
+      return;
+    }
     setError(null);
+    setNotice(null);
     setSubmitting(false);
+    setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
+    if (resetToken) {
+      setTokenInput(resetToken);
+    }
     const id = requestAnimationFrame(() => firstInputRef.current?.focus());
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeAuthModal();
@@ -43,15 +60,21 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
       cancelAnimationFrame(id);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [modalOpen, modalMode, closeAuthModal]);
+  }, [modalOpen, modalMode, resetToken, closeAuthModal]);
 
   if (!modalOpen) return null;
 
   const isSignUp = modalMode === "signup";
+  const isForgot = modalMode === "forgot";
+  const isReset = modalMode === "reset";
 
-  const switchMode = (nextMode: "signin" | "signup") => {
+  const switchMode = (nextMode: AuthMode) => {
     if (submitting) return;
     setError(null);
+    setNotice(null);
+    setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
     setModalMode(nextMode);
   };
 
@@ -59,6 +82,47 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setNotice(null);
+
+    if (isForgot) {
+      setSubmitting(true);
+      const res = await forgotPassword(email);
+      setSubmitting(false);
+      if (!res.ok) {
+        setError(res.error ?? "Unable to send password reset email.");
+        return;
+      }
+      setNotice(
+        res.message ??
+          "If an account with that email exists, a password reset link has been sent.",
+      );
+      return;
+    }
+
+    if (isReset) {
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+      setSubmitting(true);
+      const res = await resetPassword({ token: tokenInput, newPassword: password });
+      setSubmitting(false);
+      if (!res.ok) {
+        setError(res.error ?? "Unable to reset password.");
+        return;
+      }
+      setPassword("");
+      setConfirmPassword("");
+      setTokenInput("");
+      if (window.location.pathname.includes("reset-password")) {
+        window.history.replaceState(null, "", "/");
+      }
+      setModalMode("signin");
+      setNotice(
+        res.message ?? "Password reset successfully. Please sign in with your new password.",
+      );
+      return;
+    }
 
     if (isSignUp) {
       if (password !== confirmPassword) {
@@ -151,7 +215,13 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
                 UrbanMarket Account
               </p>
               <h2 id="auth-modal-title" className="mt-1 text-2xl font-bold tracking-tight text-[#202B3C]">
-                {isSignUp ? "Create your account" : "Welcome back"}
+                {isForgot
+                  ? "Reset your password"
+                  : isReset
+                    ? "Choose a new password"
+                    : isSignUp
+                      ? "Create your account"
+                      : "Welcome back"}
               </h2>
             </div>
             <button
@@ -172,35 +242,56 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
             </div>
           )}
 
-          {/* Mode Tabs */}
-          <div className="mt-5 grid grid-cols-2 rounded-xl bg-[#f4f7fb] p-1" role="tablist" aria-label="Authentication mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!isSignUp}
-              onClick={() => switchMode("signin")}
-              className={`rounded-lg py-2 text-sm font-semibold transition ${
-                !isSignUp
-                  ? "bg-white text-[#12233a] shadow-sm"
-                  : "text-[#5b6b80] hover:text-[#12233a]"
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isSignUp}
-              onClick={() => switchMode("signup")}
-              className={`rounded-lg py-2 text-sm font-semibold transition ${
-                isSignUp
-                  ? "bg-white text-[#12233a] shadow-sm"
-                  : "text-[#5b6b80] hover:text-[#12233a]"
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
+          {/* Mode Tabs (hidden on Forgot / Reset flows) */}
+          {!isForgot && !isReset ? (
+            <div className="mt-5 grid grid-cols-2 rounded-xl bg-[#f4f7fb] p-1" role="tablist" aria-label="Authentication mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isSignUp}
+                onClick={() => switchMode("signin")}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  !isSignUp
+                    ? "bg-white text-[#12233a] shadow-sm"
+                    : "text-[#5b6b80] hover:text-[#12233a]"
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isSignUp}
+                onClick={() => switchMode("signup")}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  isSignUp
+                    ? "bg-white text-[#12233a] shadow-sm"
+                    : "text-[#5b6b80] hover:text-[#12233a]"
+                }`}
+              >
+                Sign Up
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => switchMode("signin")}
+                className="font-semibold text-[#123C70] hover:underline"
+              >
+                &larr; Back to Sign In
+              </button>
+              {isForgot && (
+                <button
+                  type="button"
+                  onClick={() => switchMode("reset")}
+                  className="font-semibold text-[#5b6b80] hover:text-[#123C70] hover:underline"
+                >
+                  Have a reset token?
+                </button>
+              )}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
             {isSignUp && (
@@ -222,53 +313,84 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
               </div>
             )}
 
-            <div>
-              <label htmlFor="auth-email" className="block text-xs font-semibold text-[#33465f]">
-                Email Address
-              </label>
-              <input
-                ref={isSignUp ? undefined : firstInputRef}
-                id="auth-email"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="auth-password" className="block text-xs font-semibold text-[#33465f]">
-                Password
-              </label>
-              <div className="relative">
+            {isReset ? (
+              <div>
+                <label htmlFor="auth-reset-token" className="block text-xs font-semibold text-[#33465f]">
+                  Reset Token
+                </label>
                 <input
-                  id="auth-password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete={isSignUp ? "new-password" : "current-password"}
+                  ref={firstInputRef}
+                  id="auth-reset-token"
+                  type="text"
                   required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isSignUp ? "At least 8 characters" : "Enter your password"}
-                  className={`${inputClass} pr-10`}
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  placeholder="Paste the reset token from your email"
+                  className={inputClass}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 pt-1 text-[#66768c] hover:text-[#12233a]"
-                >
-                  <EyeIcon off={showPassword} />
-                </button>
               </div>
-            </div>
+            ) : (
+              <div>
+                <label htmlFor="auth-email" className="block text-xs font-semibold text-[#33465f]">
+                  Email Address
+                </label>
+                <input
+                  ref={isSignUp ? undefined : firstInputRef}
+                  id="auth-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className={inputClass}
+                />
+              </div>
+            )}
 
-            {isSignUp && (
+            {!isForgot && (
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="auth-password" className="block text-xs font-semibold text-[#33465f]">
+                    {isReset ? "New Password" : "Password"}
+                  </label>
+                  {!isSignUp && !isReset && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode("forgot")}
+                      className="text-xs font-semibold text-[#123C70] hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    id="auth-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={isSignUp || isReset ? "new-password" : "current-password"}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={isSignUp || isReset ? "At least 8 characters" : "Enter your password"}
+                    className={`${inputClass} pr-10`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 pt-1 text-[#66768c] hover:text-[#12233a]"
+                  >
+                    <EyeIcon off={showPassword} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(isSignUp || isReset) && (
               <div>
                 <label htmlFor="auth-confirm-password" className="block text-xs font-semibold text-[#33465f]">
-                  Confirm Password
+                  {isReset ? "Confirm New Password" : "Confirm Password"}
                 </label>
                 <input
                   id="auth-confirm-password"
@@ -283,6 +405,12 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
               </div>
             )}
 
+            {notice && (
+              <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+                {notice}
+              </p>
+            )}
+
             {error && (
               <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
                 {error}
@@ -295,12 +423,20 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
               className="w-full rounded-lg bg-[#123C70] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#0E315C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting
-                ? isSignUp
-                  ? "Creating account..."
-                  : "Signing in..."
-                : isSignUp
-                  ? "Create Account & Continue"
-                  : "Sign In & Continue"}
+                ? isForgot
+                  ? "Sending reset link..."
+                  : isReset
+                    ? "Resetting password..."
+                    : isSignUp
+                      ? "Creating account..."
+                      : "Signing in..."
+                : isForgot
+                  ? "Send Password Reset Link"
+                  : isReset
+                    ? "Reset Password"
+                    : isSignUp
+                      ? "Create Account & Continue"
+                      : "Sign In & Continue"}
             </button>
           </form>
         </div>

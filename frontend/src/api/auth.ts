@@ -102,3 +102,28 @@ export async function logoutApi(): Promise<void> {
     // Best-effort server revocation; local tokens are still cleared by caller.
   }
 }
+
+export async function forgotPasswordApi(email: string): Promise<string> {
+  const res = await apiFetch<{ message?: string }>("/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
+  return (
+    res?.message ??
+    "If an account with that email exists, a password reset link has been sent."
+  );
+}
+
+export async function resetPasswordApi(input: {
+  token: string;
+  new_password: string;
+}): Promise<string> {
+  const res = await apiFetch<{ message?: string }>("/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify({
+      token: input.token.trim(),
+      new_password: input.new_password,
+    }),
+  });
+  return res?.message ?? "Password has been reset successfully. Please log in with your new password.";
+}

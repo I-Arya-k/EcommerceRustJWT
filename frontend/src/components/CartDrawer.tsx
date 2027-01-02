@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type CheckoutSummary,
+  type FonepaySession,
   type InvoiceContact,
   applyPromoApi,
   fetchCheckoutSummaryApi,
   fetchInvoiceContactApi,
+  initiateFonepayApi,
   isEndpointUnavailableError,
   updateInvoiceContactApi,
+  verifyFonepayStatusApi,
 } from "../api/checkout";
 import { fetchPublicTaxSettingsApi } from "../api/tax";
 import { getAccessToken, getRefreshToken } from "../api/tokens";
@@ -17,10 +20,10 @@ import { getMaxCartQuantity, selectTotal, useCartStore } from "../store/cartStor
 import { useOrderStore } from "../store/orderStore";
 import type { Product, PurchaseOrder } from "../types";
 import { calculateShippingFee } from "../utils/shippingDistance";
+import { calculateGuestCartTotals } from "../utils/tax";
 import { DeliveryLocationPicker, sanitizePhoneInput } from "./DeliveryLocationPicker";
-import { CartIcon, CheckIcon, CloseIcon, PrinterIcon, ShieldIcon } from "./Icons";
-import { OrderFulfillmentTracker } from "./OrderFulfillmentTracker";
-import { OrderReceiptModal } from "./OrderReceiptModal";
+import { FonepayQrModal, type FonepayTabMode } from "./FonepayQrModal";
+import { CartIcon, CloseIcon, ShieldIcon } from "./Icons";
 import { EmptyState } from "./States";
 
 const iconBtn =
@@ -29,26 +32,25 @@ const iconBtn =
 interface CartDrawerProps {
   products?: Product[];
   onClose: () => void;
-  onViewHistory?: () => void;
-  onOrderCompleted?: () => void;
+  onOrderCompleted?: (order: PurchaseOrder) => void;
 }
 
 export function CartDrawer({
   products = [],
   onClose,
-  onViewHistory,
   onOrderCompleted,
 }: CartDrawerProps) {
   const currentUser = useAuthStore((s) => s.currentUser);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
   const {
     items,
-    cartName,
     deliveryLocation,
     serverSubtotal,
     serverTaxAmount,
     serverTotal,
-    setCartName,
+    cartSyncing,
+    pendingMutations,
+    syncVersion,
     setDeliveryLocation,
     syncStockFromCatalog,
     increase,
@@ -61,14 +63,11 @@ export function CartDrawer({
   const checkoutOrder = useOrderStore((s) => s.checkoutOrder);
   const total = useCartStore(selectTotal);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [placedOrder, setPlacedOrder] = useState<PurchaseOrder | null>(null);
-  const [receiptOrder, setReceiptOrder] = useState<PurchaseOrder | null>(null);
   const [stockError, setStockError] = useState<string | null>(null);
   const [placingOrder, setPlacingOrder] = useState(false);
-  const [editingName, setEditingName] = useState(false);
-  const [draftName, setDraftName] = useState(cartName);
   const [deliveryNote, setDeliveryNote] = useState("");
   const [forceEditDelivery, setForceEditDelivery] = useState(false);
+  const [isEditingDelivery, setIsEditingDelivery] = useState(() => !deliveryLocation?.addressLine);
 
   const [promoInput, setPromoInput] = useState("");
   const [appliedPromo, setAppliedPromo] = useState<{
@@ -80,6 +79,7 @@ export function CartDrawer({
   const [promoNotice, setPromoNotice] = useState<string | null>(null);
 
   const [invoiceContact, setInvoiceContact] = useState<InvoiceContact | null>(null);
+  const [contactPhoneCleared, setContactPhoneCleared] = useState(false);
   const [editingContact, setEditingContact] = useState(false);
   const [contactNameDraft, setContactNameDraft] = useState("");
   const [contactPhoneDraft, setContactPhoneDraft] = useState("");
@@ -88,6 +88,10 @@ export function CartDrawer({
   const [savingContact, setSavingContact] = useState(false);
 
   const [checkoutSummary, setCheckoutSummary] = useState<CheckoutSummary | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<"COD" | "FONEPAY">("COD");
+  const [fonepaySession, setFonepaySession] = useState<FonepaySession | null>(null);
+  const [fonepayVerifying, setFonepayVerifying] = useState(false);
+  const [fonepayError, setFonepayError] = useState<string | null>(null);
 
   const isSignedIn = Boolean(currentUser && (getAccessToken() || getRefreshToken()));
 
@@ -99,23 +103,30 @@ export function CartDrawer({
   });
   const publicTaxSettings = taxSettingsQuery.data ?? null;
 
-  useEffect(() => {
-    setDraftName(cartName);
-  }, [cartName]);
-
-  // Fetch /api/checkout/invoice-contact when signed in
+  // Fetch /api/checkout/invoice-contact when signed in, and clear on sign out
   useEffect(() => {
     if (!isSignedIn) {
       setInvoiceContact(null);
+      setContactPhoneCleared(false);
+      setEditingContact(false);
+      setContactNameDraft("");
+      setContactPhoneDraft("");
+      setContactEmailDraft("");
+      setAppliedPromo(null);
+      setPromoInput("");
+      setPromoNotice(null);
+      setPromoError(null);
       return;
     }
     let active = true;
     fetchInvoiceContactApi()
       .then((contact) => {
         if (!active) return;
+        const hasRecord = Boolean(contact.fullName || contact.email || contact.phone);
         setInvoiceContact(contact);
+        setContactPhoneCleared(hasRecord && !contact.phone);
         setContactNameDraft(contact.fullName || currentUser?.name || "");
-        setContactPhoneDraft(contact.phone || deliveryLocation?.phone || "");
+        setContactPhoneDraft(hasRecord ? contact.phone : deliveryLocation?.phone || "");
         setContactEmailDraft(contact.email || currentUser?.email || "");
       })
       .catch(() => {
@@ -129,10 +140,15 @@ export function CartDrawer({
     };
   }, [isSignedIn, currentUser?.name, currentUser?.email, deliveryLocation?.fullName, deliveryLocation?.phone]);
 
-  // Sync /api/checkout/summary whenever items, saved addressId, or appliedPromo changes
+  // Sync /api/checkout/summary whenever cart sync settles, saved addressId, or appliedPromo changes
   const cartItemCountKey = items.map((i) => `${i.id}:${i.quantity}`).join("|");
   useEffect(() => {
     if (!isSignedIn || items.length === 0) {
+      setCheckoutSummary(null);
+      return;
+    }
+    // Wait until any in-flight PATCH/POST/DELETE cart item mutation commits in MySQL
+    if (cartSyncing || pendingMutations > 0) {
       setCheckoutSummary(null);
       return;
     }
@@ -144,22 +160,51 @@ export function CartDrawer({
       .then((summary) => {
         if (active) setCheckoutSummary(summary);
       })
-      .catch(() => {
-        if (active) setCheckoutSummary(null);
+      .catch((err) => {
+        if (!active) return;
+        if (appliedPromo) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : "Promo code is no longer valid for the updated cart total.";
+          setAppliedPromo(null);
+          setPromoNotice(null);
+          setPromoError(msg);
+          fetchCheckoutSummaryApi({ address_id: deliveryLocation?.addressId })
+            .then((fallbackSummary) => {
+              if (active) setCheckoutSummary(fallbackSummary);
+            })
+            .catch(() => {
+              if (active) setCheckoutSummary(null);
+            });
+        } else {
+          setCheckoutSummary(null);
+        }
       });
     return () => {
       active = false;
     };
-  }, [isSignedIn, items.length, cartItemCountKey, deliveryLocation?.addressId, appliedPromo?.code]);
+  }, [
+    isSignedIn,
+    items.length,
+    cartItemCountKey,
+    syncVersion,
+    cartSyncing,
+    pendingMutations,
+    deliveryLocation?.addressId,
+    appliedPromo,
+  ]);
 
   useEffect(() => {
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !receiptOrder) onClose();
+      if (e.key === "Escape" && !fonepaySession) onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, receiptOrder]);
+  }, [onClose, fonepaySession]);
+
+  const estimatedTotals = calculateGuestCartTotals(items, publicTaxSettings);
 
   const fallbackDeliveryFee =
     items.length === 0 || !deliveryLocation
@@ -168,8 +213,16 @@ export function CartDrawer({
         ? deliveryLocation.deliveryFee
         : calculateShippingFee(deliveryLocation.distanceKm);
 
-  const effectiveSubtotal = checkoutSummary?.subtotalAmount ?? serverSubtotal ?? total;
-  const effectiveTaxAmount = checkoutSummary?.taxAmount ?? serverTaxAmount ?? 0;
+  const effectiveSubtotal =
+    checkoutSummary?.subtotalAmount ??
+    serverSubtotal ??
+    estimatedTotals.subtotal ??
+    total;
+  const effectiveTaxAmount =
+    checkoutSummary?.taxAmount ??
+    serverTaxAmount ??
+    estimatedTotals.taxAmount ??
+    0;
   const shippingCost = deliveryLocation
     ? deliveryLocation.addressId && checkoutSummary
       ? checkoutSummary.deliveryFee
@@ -185,13 +238,17 @@ export function CartDrawer({
     serverTaxAmount === null &&
     publicTaxSettings?.taxEnabled &&
     !publicTaxSettings.priceIncludesTax &&
-    publicTaxSettings.defaultTaxRate > 0
+    publicTaxSettings.defaultTaxRate > 0 &&
+    estimatedTotals.taxAmount === 0
       ? publicTaxSettings.defaultTaxRate
       : null;
 
-  const preShippingTotal = serverTotal ?? effectiveSubtotal + effectiveTaxAmount;
+  const preShippingTotal =
+    serverTotal ??
+    estimatedTotals.total ??
+    effectiveSubtotal + effectiveTaxAmount;
   const payableTotal =
-    checkoutSummary && checkoutSummary.totalAmount > 0 && deliveryLocation?.addressId
+    deliveryLocation?.addressId && checkoutSummary
       ? checkoutSummary.totalAmount
       : Math.max(0, preShippingTotal - discountAmount) + shippingCost;
 
@@ -242,13 +299,15 @@ export function CartDrawer({
     }
     setSavingContact(true);
     setContactError(null);
+    const cleanedPhone = contactPhoneDraft.trim();
     try {
       const updated = await updateInvoiceContactApi({
         full_name: contactNameDraft.trim() || undefined,
-        phone_number: contactPhoneDraft.trim() || undefined,
+        phone_number: cleanedPhone,
         email: contactEmailDraft.trim() || undefined,
       });
       setInvoiceContact(updated);
+      setContactPhoneCleared(cleanedPhone === "");
       setEditingContact(false);
     } catch (err) {
       setContactError(
@@ -257,12 +316,6 @@ export function CartDrawer({
     } finally {
       setSavingContact(false);
     }
-  };
-
-  const handleSaveName = (e: React.FormEvent) => {
-    e.preventDefault();
-    setCartName(draftName);
-    setEditingName(false);
   };
 
   const handleBuyClick = async () => {
@@ -276,14 +329,26 @@ export function CartDrawer({
     }
 
     if (!deliveryLocation) {
-      setStockError("Please choose your delivery region, city, and area before buying.");
+      setStockError("Please choose and save your delivery address before buying.");
       setForceEditDelivery(true);
       return;
     }
 
     const cleanPhone = (deliveryLocation.phone ?? "").trim();
-    if (cleanPhone && !/^[+]?[\d\s-]{7,15}$/.test(cleanPhone)) {
-      setStockError("Please enter a valid contact phone number (7 to 15 digits).");
+    if (!cleanPhone || !/^[+]?\d{7,15}$/.test(cleanPhone)) {
+      setStockError("Please enter a valid contact phone number (7 to 15 digits) and save your address.");
+      setForceEditDelivery(true);
+      return;
+    }
+
+    if (!(deliveryLocation.addressLine ?? "").trim()) {
+      setStockError("Please enter your street or house address and save your delivery information.");
+      setForceEditDelivery(true);
+      return;
+    }
+
+    if (isEditingDelivery) {
+      setStockError("Please click SAVE to confirm your delivery address before placing the order.");
       setForceEditDelivery(true);
       return;
     }
@@ -316,15 +381,40 @@ export function CartDrawer({
     }
 
     setStockError(null);
+
+    const recipientPrefix = deliveryLocation.fullName
+      ? `${deliveryLocation.fullName} (${deliveryLocation.deliveryLabel ?? "HOME"}) - `
+      : "";
+    const shippingAddress = `${recipientPrefix}${deliveryLocation.label} (${deliveryLocation.distanceKm} km from hub)${
+      cleanPhone ? `, Tel: ${cleanPhone}` : ""
+    }`;
+
+    if (paymentMethod === "FONEPAY") {
+      setPlacingOrder(true);
+      setFonepayError(null);
+      try {
+        const session = await initiateFonepayApi({
+          amount: payableTotal,
+          address_id: deliveryLocation.addressId,
+          promo_code: appliedPromo?.code,
+          mode: "dynamic_qr",
+        });
+        setFonepaySession(session);
+      } catch (err) {
+        setStockError(
+          err instanceof Error
+            ? err.message
+            : "Unable to initialize Fonepay QR checkout.",
+        );
+      } finally {
+        setPlacingOrder(false);
+      }
+      return;
+    }
+
     setPlacingOrder(true);
 
     try {
-      const recipientPrefix = deliveryLocation.fullName
-        ? `${deliveryLocation.fullName} (${deliveryLocation.deliveryLabel ?? "HOME"}) - `
-        : "";
-      const shippingAddress = `${recipientPrefix}${deliveryLocation.label} (${deliveryLocation.distanceKm} km from hub)${
-        cleanPhone ? `, Tel: ${cleanPhone}` : ""
-      }`;
       const noteParts = [
         "Payment: Cash on Delivery (COD)",
         `Delivery fee: ${formatPrice(shippingCost)}`,
@@ -358,34 +448,49 @@ export function CartDrawer({
         });
       }
 
+      const hydratedTotal =
+        backendOrder.total > 0 && (backendOrder.shipping > 0 || shippingCost === 0)
+          ? backendOrder.total
+          : payableTotal;
+      const resolvedEmail =
+        (backendOrder.userEmail && backendOrder.userEmail !== backendOrder.userId
+          ? backendOrder.userEmail
+          : "") ||
+        invoiceContact?.email ||
+        currentUser.email;
+
       const hydratedOrder: PurchaseOrder = {
         ...backendOrder,
-        cartName,
+        cartName: "My Cart",
         items: backendOrder.items.length > 0 ? backendOrder.items : itemsWithLatestStock,
         subtotal: backendOrder.subtotal > 0 ? backendOrder.subtotal : effectiveSubtotal,
         shipping: backendOrder.shipping > 0 ? backendOrder.shipping : shippingCost,
         ...(discountAmount > 0 && !backendOrder.discount
           ? { discount: discountAmount, promoCode: appliedPromo?.code }
           : {}),
-        total: backendOrder.total > 0 ? backendOrder.total : payableTotal,
+        total: hydratedTotal,
         deliveryLocation,
-        contactPhone: cleanPhone || invoiceContact?.phone || undefined,
+        contactPhone: contactPhoneCleared ? undefined : cleanPhone || invoiceContact?.phone || undefined,
         deliveryNote: deliveryNote.trim() || undefined,
         paymentMethod: "Cash on Delivery",
-        userEmail: backendOrder.userEmail || currentUser.email,
+        userName:
+          backendOrder.userName ||
+          deliveryLocation.fullName ||
+          invoiceContact?.fullName ||
+          currentUser.name,
+        userEmail: resolvedEmail,
       };
 
-      setPlacedOrder(hydratedOrder);
-      setReceiptOrder(hydratedOrder);
       setAppliedPromo(null);
       setPromoInput("");
       setPromoNotice(null);
       setPromoError(null);
+      setCheckoutSummary(null);
       clear({ skipRemote: true });
       void queryClient.invalidateQueries({ queryKey: ["products"] });
       void queryClient.invalidateQueries({ queryKey: ["admin-products"] });
       void queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
-      onOrderCompleted?.();
+      onOrderCompleted?.(hydratedOrder);
     } catch (err) {
       setStockError(
         err instanceof Error
@@ -394,6 +499,121 @@ export function CartDrawer({
       );
     } finally {
       setPlacingOrder(false);
+    }
+  };
+
+  const handleConfirmFonepay = async (mode: FonepayTabMode) => {
+    if (!fonepaySession || !currentUser || !deliveryLocation) return;
+    const cleanPhone = (deliveryLocation.phone ?? "").trim();
+    const catalogById = new Map(products.map((p) => [String(p.id), p]));
+    const itemsWithLatestStock = items.map((item) => {
+      const latest = catalogById.get(String(item.id));
+      return {
+        ...item,
+        stock: latest?.stock ?? item.stock,
+      };
+    });
+
+    setFonepayVerifying(true);
+    setFonepayError(null);
+    try {
+      const verification = await verifyFonepayStatusApi(
+        fonepaySession.prn,
+        fonepaySession.isPreview,
+      );
+      if (verification.status !== "paid") {
+        setFonepayError(
+          verification.message ??
+            (verification.status === "expired"
+              ? "This QR session expired. Close and generate a fresh QR."
+              : "Payment is still pending. Scan or complete payment in your banking app, then verify again."),
+        );
+        return;
+      }
+
+      let backendOrder: PurchaseOrder | null = null;
+      if (deliveryLocation.addressId && !fonepaySession.isPreview) {
+        backendOrder = await checkoutOrder({
+          address_id: deliveryLocation.addressId,
+          promo_code: appliedPromo?.code,
+          payment_method: "FONEPAY",
+          payment_reference: verification.transactionId ?? fonepaySession.prn,
+          notes: deliveryNote.trim() || `Fonepay (${mode === "intent_qr" ? "Intent QR" : "Dynamic QR"}) PRN: ${fonepaySession.prn}`,
+        });
+      }
+
+      const resolvedEmail =
+        (backendOrder?.userEmail && backendOrder.userEmail !== backendOrder.userId
+          ? backendOrder.userEmail
+          : "") ||
+        invoiceContact?.email ||
+        currentUser.email;
+
+      const hydratedOrder: PurchaseOrder = backendOrder
+        ? {
+            ...backendOrder,
+            cartName: "My Cart",
+            items: backendOrder.items.length > 0 ? backendOrder.items : itemsWithLatestStock,
+            subtotal: backendOrder.subtotal > 0 ? backendOrder.subtotal : effectiveSubtotal,
+            shipping: backendOrder.shipping > 0 ? backendOrder.shipping : shippingCost,
+            ...(discountAmount > 0 && !backendOrder.discount
+              ? { discount: discountAmount, promoCode: appliedPromo?.code }
+              : {}),
+            total: backendOrder.total > 0 ? backendOrder.total : payableTotal,
+            deliveryLocation,
+            contactPhone: contactPhoneCleared ? undefined : cleanPhone || invoiceContact?.phone || undefined,
+            deliveryNote: deliveryNote.trim() || undefined,
+            paymentMethod: "Fonepay QR",
+            userName:
+              backendOrder.userName ||
+              deliveryLocation.fullName ||
+              invoiceContact?.fullName ||
+              currentUser.name,
+            userEmail: resolvedEmail,
+          }
+        : {
+            id: fonepaySession.prn,
+            orderNumber: fonepaySession.prn,
+            cartName: "My Cart",
+            items: itemsWithLatestStock,
+            subtotal: effectiveSubtotal,
+            taxAmount: effectiveTaxAmount > 0 ? effectiveTaxAmount : undefined,
+            ...(discountAmount > 0 ? { discount: discountAmount, promoCode: appliedPromo?.code } : {}),
+            shipping: shippingCost,
+            total: payableTotal,
+            createdAt: new Date().toISOString(),
+            status: "confirmed",
+            paymentMethod: "Fonepay QR",
+            deliveryLocation,
+            shippingAddress: `${deliveryLocation.label} (${deliveryLocation.distanceKm} km from hub)`,
+            contactPhone: contactPhoneCleared ? undefined : cleanPhone || invoiceContact?.phone || undefined,
+            deliveryNote: deliveryNote.trim() || `Fonepay ${mode === "intent_qr" ? "Intent QR" : "Dynamic QR"} Preview`,
+            userName:
+              deliveryLocation.fullName ||
+              invoiceContact?.fullName ||
+              currentUser.name,
+            userEmail: resolvedEmail,
+          };
+
+      setFonepaySession(null);
+      setAppliedPromo(null);
+      setPromoInput("");
+      setPromoNotice(null);
+      setPromoError(null);
+      setCheckoutSummary(null);
+      clear({ skipRemote: Boolean(backendOrder) });
+      void queryClient.invalidateQueries({ queryKey: ["products"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-products"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
+      onOrderCompleted?.(hydratedOrder);
+    } catch (err) {
+      setFonepayError(
+        err instanceof Error
+          ? err.message
+          : "Could not verify Fonepay payment. Please try again.",
+      );
+    } finally {
+      setFonepayVerifying(false);
     }
   };
 
@@ -411,56 +631,22 @@ export function CartDrawer({
         <div className="sticky top-0 z-20 bg-[#123C70] text-white shadow-sm">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
             <div className="min-w-0 flex-1">
-              {editingName ? (
-                <form onSubmit={handleSaveName} className="flex max-w-sm items-center gap-2">
-                  <label htmlFor="cart-name-input" className="sr-only">
-                    Cart name
-                  </label>
-                  <input
-                    id="cart-name-input"
-                    type="text"
-                    maxLength={28}
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    placeholder="Name your cart"
-                    autoFocus
-                    className="w-full rounded-lg border border-white/25 bg-white px-3 py-1.5 text-sm font-semibold text-[#12233a] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-[#F5B82E] px-3 py-1.5 text-xs font-bold text-[#202B3C] hover:bg-[#e5a920]"
-                  >
-                    Save
-                  </button>
-                </form>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="inline-flex items-center gap-2 truncate text-lg font-extrabold tracking-tight text-white">
-                    <CartIcon className="h-5 w-5 shrink-0 text-[#F5B82E]" />
-                    <span>{cartName}</span>
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftName(cartName);
-                      setEditingName(true);
-                    }}
-                    className="shrink-0 rounded-md border border-white/25 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-white/20"
-                  >
-                    Rename
-                  </button>
-                  <span className="hidden text-xs text-white/75 sm:inline">
-                    &middot;{" "}
-                    {currentUser ? (
-                      <>
-                        Signed in as <strong className="font-semibold text-white">{currentUser.name}</strong>
-                      </>
-                    ) : (
-                      "Guest checkout (sign in required to place order)"
-                    )}
-                  </span>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="inline-flex items-center gap-2 truncate text-lg font-extrabold tracking-tight text-white">
+                  <CartIcon className="h-5 w-5 shrink-0 text-[#F5B82E]" />
+                  <span>My Cart</span>
+                </h2>
+                <span className="hidden text-xs text-white/75 sm:inline">
+                  &middot;{" "}
+                  {currentUser ? (
+                    <>
+                      Signed in as <strong className="font-semibold text-white">{currentUser.name}</strong>
+                    </>
+                  ) : (
+                    "Guest checkout (sign in required to place order)"
+                  )}
+                </span>
+              </div>
             </div>
 
             <button
@@ -485,11 +671,11 @@ export function CartDrawer({
                     ? `Delivery to ${deliveryLocation.label} (${deliveryLocation.distanceKm} km from hub): ${formatPrice(shippingCost)}`
                     : "Choose your region, city, and area below to calculate your delivery fee."}
               </span>
-              {!placedOrder && items.length > 0 && (
+              {items.length > 0 && (
                 <span className="font-semibold text-[#F5B82E]">
                   {items.reduce((sum, i) => sum + i.quantity, 0)}{" "}
                   {items.reduce((sum, i) => sum + i.quantity, 0) === 1 ? "item" : "items"} &middot;{" "}
-                  Cash on Delivery (COD)
+                  {paymentMethod === "FONEPAY" ? "Fonepay Dynamic / Intent QR" : "Cash on Delivery (COD)"}
                 </span>
               )}
             </div>
@@ -498,105 +684,7 @@ export function CartDrawer({
 
         {/* Centered Single-Page Workspace */}
         <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-12 sm:px-6 sm:py-8">
-          {placedOrder ? (
-            <div className="mx-auto max-w-2xl rounded-2xl border border-[#D8E5DA] bg-white p-6 text-center shadow-xs sm:p-8">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#16865B] text-white">
-                <CheckIcon className="h-6 w-6" />
-              </div>
-              <h3 className="mt-4 text-xl font-bold text-[#12233a]">Order Confirmed</h3>
-              <p className="mt-1 text-sm text-[#4f5f75]">
-                Reference <span className="font-semibold text-[#12233a]">{placedOrder.id}</span> for{" "}
-                <span className="font-semibold text-[#12233a]">{placedOrder.cartName}</span> has been registered for{" "}
-                <span className="font-medium">{placedOrder.userEmail}</span>.
-              </p>
-
-              <OrderFulfillmentTracker order={placedOrder} variant="detailed" />
-
-              <div className="mt-5 rounded-xl border border-[#E5E9F0] bg-[#F8FAFC] p-4 text-left text-xs">
-                <div className="flex items-center justify-between border-b border-[#E5E9F0] pb-2">
-                  <span className="font-bold text-[#12233a]">Receipt Summary</span>
-                  <span className="rounded bg-[#EEF5FC] px-2 py-0.5 text-[10px] font-bold text-[#123C70]">
-                    {placedOrder.paymentMethod ?? "Cash on Delivery"}
-                  </span>
-                </div>
-                <ul className="mt-2 divide-y divide-[#EEF3F9]">
-                  {placedOrder.items.map((item, idx) => (
-                    <li
-                      key={`${item.id}-${idx}`}
-                      className="flex items-center justify-between gap-2 py-1.5"
-                    >
-                      <span className="truncate text-[#33465f]">
-                        {item.name} × {item.quantity}
-                      </span>
-                      <span className="shrink-0 font-semibold text-[#12233a]">
-                        {formatPrice(item.price * item.quantity)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-2 space-y-1 border-t border-[#E5E9F0] pt-2 text-[11px] text-[#5b6b80]">
-                  <p className="flex justify-between">
-                    <span>Subtotal</span>
-                    <span>{formatPrice(placedOrder.subtotal)}</span>
-                  </p>
-                  {placedOrder.taxAmount && placedOrder.taxAmount > 0 ? (
-                    <p className="flex justify-between">
-                      <span>Tax</span>
-                      <span>{formatPrice(placedOrder.taxAmount)}</span>
-                    </p>
-                  ) : null}
-                  {placedOrder.discount && placedOrder.discount > 0 ? (
-                    <p className="flex justify-between font-semibold text-[#16865B]">
-                      <span>Discount</span>
-                      <span>-{formatPrice(placedOrder.discount)}</span>
-                    </p>
-                  ) : null}
-                  <p className="flex justify-between">
-                    <span>Delivery Fee</span>
-                    <span>{formatPrice(placedOrder.shipping)}</span>
-                  </p>
-                  <p className="flex justify-between pt-1 text-xs font-extrabold text-[#12233a]">
-                    <span>Total Paid / Payable</span>
-                    <span>{formatPrice(placedOrder.total)}</span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setReceiptOrder(placedOrder)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#c9d8e8] bg-white px-4 py-2.5 text-xs font-semibold text-[#12233a] transition hover:border-[#123C70]"
-                >
-                  <PrinterIcon className="h-3.5 w-3.5" />
-                  <span>View Receipt</span>
-                </button>
-                {onViewHistory && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlacedOrder(null);
-                      onClose();
-                      onViewHistory();
-                    }}
-                    className="rounded-lg border border-[#123C70] bg-white px-5 py-2.5 text-xs font-semibold text-[#123C70] transition hover:bg-[#EEF5FC]"
-                  >
-                    View Order History
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlacedOrder(null);
-                    onClose();
-                  }}
-                  className="rounded-lg bg-[#123C70] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0E315C]"
-                >
-                  Continue Shopping
-                </button>
-              </div>
-            </div>
-          ) : items.length === 0 ? (
+          {items.length === 0 ? (
             <div className="mx-auto max-w-lg rounded-2xl border border-[#E5E9F0] bg-white p-8 shadow-xs">
               <EmptyState
                 title="Your cart is empty"
@@ -646,7 +734,7 @@ export function CartDrawer({
                           className="h-16 w-20 shrink-0 rounded-lg border border-[#E5E9F0] bg-[#F5F7FA] object-cover"
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-bold text-[#12233a]">{item.name}</p>
+                          <p className="line-clamp-2 text-sm font-bold leading-snug text-[#12233a]">{item.name}</p>
                           <p className="text-xs text-[#66768c]">{item.colorway ?? item.category}</p>
                           <p className="mt-1 text-sm font-semibold text-[#123C70]">
                             {formatPrice(item.lineTotal ?? item.price * item.quantity)}
@@ -706,8 +794,10 @@ export function CartDrawer({
 
                 <DeliveryLocationPicker
                   value={deliveryLocation}
+                  resolvedDeliveryFee={deliveryLocation?.addressId && checkoutSummary ? checkoutSummary.deliveryFee : undefined}
                   forceEditing={forceEditDelivery}
                   onEditingChange={(isEd) => {
+                    setIsEditingDelivery(isEd);
                     if (!isEd) setForceEditDelivery(false);
                   }}
                   onChange={(loc) => {
@@ -842,17 +932,18 @@ export function CartDrawer({
                     </form>
                   ) : (
                     <p className="mt-1 text-[11px] text-[#687386]">
-                      {invoiceContact?.fullName || deliveryLocation?.fullName || currentUser?.name
-                        ? `${invoiceContact?.fullName || deliveryLocation?.fullName || currentUser?.name}${
-                            invoiceContact?.phone || deliveryLocation?.phone
-                              ? ` · ${invoiceContact?.phone || deliveryLocation?.phone}`
-                              : ""
-                          }${
-                            invoiceContact?.email || currentUser?.email
-                              ? ` · ${invoiceContact?.email || currentUser?.email}`
-                              : ""
-                          }`
-                        : "Fill in your contact info in Delivery Information"}
+                      {(() => {
+                        const displayName =
+                          invoiceContact?.fullName || deliveryLocation?.fullName || currentUser?.name;
+                        const displayPhone = contactPhoneCleared
+                          ? ""
+                          : invoiceContact?.phone || deliveryLocation?.phone || "";
+                        const displayEmail = invoiceContact?.email || currentUser?.email || "";
+                        if (!displayName && !displayPhone && !displayEmail) {
+                          return "Fill in your contact info in Delivery Information";
+                        }
+                        return [displayName, displayPhone, displayEmail].filter(Boolean).join(" · ");
+                      })()}
                     </p>
                   )}
                 </div>
@@ -901,21 +992,73 @@ export function CartDrawer({
                           <span className="text-base font-extrabold text-[#123C70]">
                             {formatPrice(payableTotal)}
                           </span>
-                          <p className="text-[10px] text-[#687386]">All taxes included</p>
+                          <p className="text-[10px] text-[#687386]">
+                            {effectiveTaxAmount > 0 || hasInclusiveTax
+                              ? "All taxes included"
+                              : pendingExcludedTaxRate !== null
+                                ? `Plus ${pendingExcludedTaxRate}% tax at checkout`
+                                : "Tax exempt / no tax"}
+                          </p>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Payment Method (COD only per backend spec) */}
+                {/* Payment Method: Cash on Delivery or Fonepay QR */}
                 <div className="border-t border-[#E5E9F0] pt-3">
                   <p className="mb-1.5 text-[11px] font-semibold text-[#202B3C]">Payment Method</p>
-                  <div className="flex items-center justify-between rounded-md border border-[#123C70] bg-[#EEF5FC] px-3 py-2 text-xs font-semibold text-[#123C70]">
-                    <span>Cash on Delivery (COD)</span>
-                    <span className="rounded bg-[#123C70] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                      COD
-                    </span>
+                  <div className="space-y-2" role="radiogroup" aria-label="Payment method">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={paymentMethod === "COD"}
+                      onClick={() => setPaymentMethod("COD")}
+                      className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-xs font-semibold transition ${
+                        paymentMethod === "COD"
+                          ? "border-[#123C70] bg-[#EEF5FC] text-[#123C70]"
+                          : "border-[#D5DCE6] bg-white text-[#475569] hover:border-[#123C70]/50"
+                      }`}
+                    >
+                      <span>Cash on Delivery (COD)</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          paymentMethod === "COD"
+                            ? "bg-[#123C70] text-white"
+                            : "bg-[#F1F5F9] text-[#475569]"
+                        }`}
+                      >
+                        COD
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={paymentMethod === "FONEPAY"}
+                      onClick={() => setPaymentMethod("FONEPAY")}
+                      className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-xs font-semibold transition ${
+                        paymentMethod === "FONEPAY"
+                          ? "border-[#B91C1C] bg-[#FEF2F2] text-[#991B1B]"
+                          : "border-[#D5DCE6] bg-white text-[#475569] hover:border-[#B91C1C]/50"
+                      }`}
+                    >
+                      <span className="text-left">
+                        Fonepay QR
+                        <span className="block text-[10px] font-normal opacity-80">
+                          Dynamic QR &amp; Intent QR
+                        </span>
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-black tracking-tight ${
+                          paymentMethod === "FONEPAY"
+                            ? "bg-[#B91C1C] text-white"
+                            : "bg-[#FEE2E2] text-[#B91C1C]"
+                        }`}
+                      >
+                        FONEPAY
+                      </span>
+                    </button>
                   </div>
                 </div>
 
@@ -940,13 +1083,21 @@ export function CartDrawer({
                     type="button"
                     disabled={placingOrder}
                     onClick={() => void handleBuyClick()}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#F5B82E] px-5 py-2.5 text-sm font-bold text-[#202B3C] transition hover:bg-[#e5a920] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70] disabled:opacity-60"
+                    className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70] disabled:opacity-60 ${
+                      paymentMethod === "FONEPAY"
+                        ? "bg-[#B91C1C] text-white hover:bg-[#991B1B]"
+                        : "bg-[#F5B82E] text-[#202B3C] hover:bg-[#e5a920]"
+                    }`}
                   >
                     <span>
                       {placingOrder
-                        ? "Placing COD Order..."
+                        ? paymentMethod === "FONEPAY"
+                          ? "Generating Fonepay QR..."
+                          : "Placing COD Order..."
                         : currentUser
-                          ? `Proceed to Pay · COD (${formatPrice(payableTotal)})`
+                          ? paymentMethod === "FONEPAY"
+                            ? `Pay via Fonepay QR (${formatPrice(payableTotal)})`
+                            : `Proceed to Pay · COD (${formatPrice(payableTotal)})`
                           : `Sign in to buy (${formatPrice(payableTotal)})`}
                     </span>
                   </button>
@@ -962,9 +1113,15 @@ export function CartDrawer({
         </div>
       </aside>
 
-      <OrderReceiptModal
-        order={receiptOrder}
-        onClose={() => setReceiptOrder(null)}
+      <FonepayQrModal
+        session={fonepaySession}
+        verifying={fonepayVerifying}
+        error={fonepayError}
+        onConfirmPayment={(mode) => void handleConfirmFonepay(mode)}
+        onCancel={() => {
+          setFonepaySession(null);
+          setFonepayError(null);
+        }}
       />
     </div>
   );

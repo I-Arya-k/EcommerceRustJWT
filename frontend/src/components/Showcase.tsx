@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { formatPrice } from "../format";
 import { getMaxCartQuantity } from "../store/cartStore";
-import type { Product } from "../types";
+import type { Product, TaxSettings } from "../types";
 import { getEntityHighlight } from "../utils/entityHighlights";
 import { ArrowRightIcon } from "./Icons";
 import { ProductCard } from "./ProductCard";
@@ -102,7 +102,9 @@ function takeUniqueProducts(
 
 interface ShowcaseProps {
   products: Product[];
+  taxSettings?: TaxSettings | null;
   onSelectCategory: (category: string) => void;
+  onSelectBrand?: (brand: string) => void;
   onApplyBudget?: (min: string, max: string) => void;
   onQuickView: (product: Product) => void;
   onAddToCart: (product: Product) => void;
@@ -110,7 +112,9 @@ interface ShowcaseProps {
 
 export function Showcase({
   products,
+  taxSettings = null,
   onSelectCategory,
+  onSelectBrand,
   onApplyBudget,
   onQuickView,
   onAddToCart,
@@ -127,10 +131,12 @@ export function Showcase({
   const dealTabs = useMemo(() => ["All", ...categories.slice(0, 5)], [categories]);
 
   const featuredDeals = useMemo(() => {
+    const discounted = products.filter((p) => offPct(p) > 0);
+    if (discounted.length === 0) return [];
     const scoped =
       dealsTab === "All"
-        ? products
-        : products.filter((p) => p.category === dealsTab);
+        ? discounted
+        : discounted.filter((p) => p.category === dealsTab);
     return [...scoped]
       .sort((a, b) => {
         const dDiff = offPct(b) - offPct(a);
@@ -174,11 +180,12 @@ export function Showcase({
 
       const newestFirst = [...products].sort((a, b) => {
         if (a.createdAt && b.createdAt) {
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          if (diff !== 0) return diff;
         }
         return String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
       });
-      const recent = takeUniqueProducts(newestFirst, usedIds, 4, newestFirst);
+      const recent = newestFirst.slice(0, 4);
 
       const promoSorted = [...products].sort((a, b) => {
         const saveA = a.originalPrice && a.originalPrice > a.price ? a.originalPrice - a.price : 0;
@@ -216,7 +223,13 @@ export function Showcase({
 
   const jumpToCatalog = (cat = "") => {
     onSelectCategory(cat);
-    document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" });
+    window.setTimeout(() => {
+      requestAnimationFrame(() => {
+        const el =
+          document.getElementById("all-products") ?? document.getElementById("catalog");
+        el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      });
+    }, 35);
   };
 
   const scrollTrending = (direction: -1 | 1) => {
@@ -371,6 +384,7 @@ export function Showcase({
               <ProductCard
                 key={`deal-${product.id}`}
                 product={product}
+                taxSettings={taxSettings}
                 variant="showcase"
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
@@ -404,7 +418,13 @@ export function Showcase({
                 type="button"
                 onClick={() => {
                   onApplyBudget(band.min, band.max);
-                  document.getElementById("all-products")?.scrollIntoView?.({ behavior: "smooth" });
+                  window.setTimeout(() => {
+                    requestAnimationFrame(() => {
+                      document
+                        .getElementById("all-products")
+                        ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+                    });
+                  }, 35);
                 }}
                 className={`group flex flex-col justify-between rounded-xl border ${band.tint} p-3 text-left transition hover:-translate-y-0.5 hover:shadow-sm sm:p-4`}
               >
@@ -456,6 +476,7 @@ export function Showcase({
               <ProductCard
                 key={`best-${product.id}`}
                 product={product}
+                taxSettings={taxSettings}
                 variant="showcase"
                 rankBadge={`#${index + 1} Pick`}
                 onAddToCart={onAddToCart}
@@ -509,6 +530,7 @@ export function Showcase({
               <ProductCard
                 key={`trend-${product.id}`}
                 product={product}
+                taxSettings={taxSettings}
                 variant="showcase"
                 listItemClassName="w-[172px] shrink-0 snap-start sm:w-[275px]"
                 onAddToCart={onAddToCart}
@@ -696,7 +718,10 @@ export function Showcase({
                 <li key={brand.name}>
                   <button
                     type="button"
-                    onClick={() => jumpToCatalog("")}
+                    onClick={() => {
+                      onSelectBrand?.(brand.name);
+                      jumpToCatalog("");
+                    }}
                     className={`flex w-full flex-col items-center justify-center rounded-xl border ${tint.border} ${tint.card} px-4 py-5 text-center transition hover:border-[#123C70]`}
                   >
                     <span className="text-sm font-extrabold tracking-tight text-[#123C70]">
@@ -743,6 +768,7 @@ export function Showcase({
               <ProductCard
                 key={`new-${product.id}`}
                 product={product}
+                taxSettings={taxSettings}
                 variant="showcase"
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}

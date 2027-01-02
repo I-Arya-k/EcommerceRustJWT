@@ -111,11 +111,36 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     set({ ordersLoading: true, ordersError: null });
     try {
       const res = await fetchOrdersApi(query);
-      set({
-        orders: res.orders,
-        ordersPagination: res.pagination,
-        ordersLoading: false,
-        ordersError: null,
+      const missingDetails = res.orders.filter(
+        (o) => o.items.length === 0 || !o.statusHistory,
+      );
+      let hydratedOrders = res.orders;
+      const hydratedMap: Record<string, PurchaseOrder> = {};
+      if (missingDetails.length > 0) {
+        const settled = await Promise.allSettled(
+          missingDetails.map((o) => fetchOrderDetailApi(o.id)),
+        );
+        settled.forEach((result) => {
+          if (result.status === "fulfilled") {
+            hydratedMap[result.value.id] = result.value;
+          }
+        });
+        hydratedOrders = res.orders.map((o) => hydratedMap[o.id] ?? o);
+      }
+      set((state) => {
+        const nextDetails = { ...state.orderDetails, ...hydratedMap };
+        for (const o of hydratedOrders) {
+          if (!hydratedMap[o.id]) {
+            nextDetails[o.id] = { ...(nextDetails[o.id] ?? {}), ...o };
+          }
+        }
+        return {
+          orders: hydratedOrders,
+          orderDetails: nextDetails,
+          ordersPagination: res.pagination,
+          ordersLoading: false,
+          ordersError: null,
+        };
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not load your orders.";
@@ -168,11 +193,36 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     set({ adminLoading: true, adminError: null });
     try {
       const res = await fetchAdminOrdersApi(query);
-      set({
-        adminOrders: res.orders,
-        adminPagination: res.pagination,
-        adminLoading: false,
-        adminError: null,
+      const missingDetails = res.orders.filter(
+        (o) => o.items.length === 0 || !o.statusHistory,
+      );
+      let hydratedOrders = res.orders;
+      const hydratedMap: Record<string, PurchaseOrder> = {};
+      if (missingDetails.length > 0) {
+        const settled = await Promise.allSettled(
+          missingDetails.map((o) => fetchAdminOrderDetailApi(o.id)),
+        );
+        settled.forEach((result) => {
+          if (result.status === "fulfilled") {
+            hydratedMap[result.value.id] = result.value;
+          }
+        });
+        hydratedOrders = res.orders.map((o) => hydratedMap[o.id] ?? o);
+      }
+      set((state) => {
+        const nextDetails = { ...state.orderDetails, ...hydratedMap };
+        for (const o of hydratedOrders) {
+          if (!hydratedMap[o.id]) {
+            nextDetails[o.id] = { ...(nextDetails[o.id] ?? {}), ...o };
+          }
+        }
+        return {
+          adminOrders: hydratedOrders,
+          orderDetails: nextDetails,
+          adminPagination: res.pagination,
+          adminLoading: false,
+          adminError: null,
+        };
       });
     } catch (err) {
       const message =

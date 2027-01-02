@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { fetchAdminOrdersApi } from "../api/orders";
 import { formatPrice } from "../format";
 import { useOrderStore } from "../store/orderStore";
 import type { OrderStatus } from "../types";
@@ -48,6 +49,32 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
   const [statusNote, setStatusNote] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
+  const pendingCountQuery = useQuery({
+    queryKey: ["admin-pending-orders-count"],
+    queryFn: () => fetchAdminOrdersApi({ page: 1, limit: 1, status: "pending" }),
+    retry: false,
+  });
+  const confirmedCountQuery = useQuery({
+    queryKey: ["admin-orders-count", "confirmed"],
+    queryFn: () => fetchAdminOrdersApi({ page: 1, limit: 1, status: "confirmed" }),
+    retry: false,
+  });
+  const processingCountQuery = useQuery({
+    queryKey: ["admin-orders-count", "processing"],
+    queryFn: () => fetchAdminOrdersApi({ page: 1, limit: 1, status: "processing" }),
+    retry: false,
+  });
+  const shippedCountQuery = useQuery({
+    queryKey: ["admin-orders-count", "shipped"],
+    queryFn: () => fetchAdminOrdersApi({ page: 1, limit: 1, status: "shipped" }),
+    retry: false,
+  });
+  const deliveredCountQuery = useQuery({
+    queryKey: ["admin-orders-count", "delivered"],
+    queryFn: () => fetchAdminOrdersApi({ page: 1, limit: 1, status: "delivered" }),
+    retry: false,
+  });
+
   const loadOrders = () =>
     fetchAdminOrders({
       page,
@@ -65,6 +92,8 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
     void queryClient.invalidateQueries({ queryKey: ["products"] });
     void queryClient.invalidateQueries({ queryKey: ["admin-products"] });
     void queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-pending-orders-count"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-orders-count"] });
   };
 
   const handleStatusChange = async (
@@ -75,6 +104,8 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
     setBusyKey(`${orderId}-status`);
     try {
       await updateAdminOrderStatus(orderId, nextStatus, note);
+      void queryClient.invalidateQueries({ queryKey: ["admin-pending-orders-count"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-orders-count"] });
       if (nextStatus === "cancelled") {
         invalidateCatalog();
       }
@@ -148,14 +179,23 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
   };
 
   const counts = {
-    pending: adminOrders.filter((o) => (o.status ?? "pending") === "pending").length,
-    inProgress: adminOrders.filter(
-      (o) =>
-        o.status === "confirmed" ||
-        o.status === "processing" ||
-        o.status === "shipped",
-    ).length,
-    delivered: adminOrders.filter((o) => o.status === "delivered").length,
+    pending:
+      pendingCountQuery.data?.pagination.total ??
+      adminOrders.filter((o) => (o.status ?? "pending") === "pending").length,
+    inProgress:
+      confirmedCountQuery.data || processingCountQuery.data || shippedCountQuery.data
+        ? (confirmedCountQuery.data?.pagination.total ?? 0) +
+          (processingCountQuery.data?.pagination.total ?? 0) +
+          (shippedCountQuery.data?.pagination.total ?? 0)
+        : adminOrders.filter(
+            (o) =>
+              o.status === "confirmed" ||
+              o.status === "processing" ||
+              o.status === "shipped",
+          ).length,
+    delivered:
+      deliveredCountQuery.data?.pagination.total ??
+      adminOrders.filter((o) => o.status === "delivered").length,
   };
 
   const pageRevenue = adminOrders
@@ -293,7 +333,7 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
         <div className="rounded-2xl border border-[#e3e9f0] bg-white px-6 py-12 text-center">
           <p className="text-sm font-bold text-[#12233a]">No orders found</p>
           <p className="mt-1 text-xs text-[#5b6b80]">
-            Customer orders from `/admin/orders` will appear here once placed.
+            Customer orders will appear here once placed.
           </p>
         </div>
       ) : (
@@ -312,9 +352,9 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
                 key={order.id}
                 className="overflow-hidden rounded-2xl border border-[#e3e9f0] bg-white shadow-xs"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eef3f9] bg-[#f9fbfd] px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="rounded-full bg-[#0072bc]/10 px-3 py-0.5 text-xs font-bold text-[#0072bc]">
+                <div className="flex flex-col gap-2.5 border-b border-[#eef3f9] bg-[#f9fbfd] px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="max-w-[180px] truncate rounded-full bg-[#0072bc]/10 px-3 py-0.5 text-xs font-bold text-[#0072bc] sm:max-w-none">
                       {order.orderNumber ?? order.id}
                     </span>
                     <span
@@ -322,15 +362,21 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
                     >
                       {schedule.currentStageLabel}
                     </span>
-                    <span className="text-xs font-semibold text-[#12233a]">
-                      {order.userEmail}
+                    <span className="max-w-full truncate text-xs font-semibold text-[#12233a]">
+                      {order.userName
+                        ? `${order.userName}${order.contactPhone ? ` (${order.contactPhone})` : ""}`
+                        : order.userEmail && order.userEmail !== order.userId
+                          ? order.userEmail
+                          : order.userId
+                            ? `Customer #${String(order.userId).slice(0, 8)}`
+                            : "Customer"}
                     </span>
                     <span className="text-xs text-[#5b6b80]">
                       {formatShortDate(order.createdAt)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                     <button
                       type="button"
                       onClick={() => void handleToggleDetail(order.id)}

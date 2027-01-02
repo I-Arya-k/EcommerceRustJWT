@@ -13,6 +13,9 @@ import {
   updateAdminProduct,
   uploadAdminImage,
 } from "../api/admin";
+import { fetchAdminOrdersApi } from "../api/orders";
+import { fetchCategories } from "../api/products";
+import { fetchAdminTaxRatesApi } from "../api/tax";
 import { formatPrice } from "../format";
 import { useAuthStore } from "../store/authStore";
 import { useOrderStore } from "../store/orderStore";
@@ -21,11 +24,6 @@ import { AdminOrdersTab } from "./AdminOrdersTab";
 import { AdminTaxTab } from "./AdminTaxTab";
 import { CheckIcon, CloseIcon, SearchIcon } from "./Icons";
 import { getEntityHighlight } from "../utils/entityHighlights";
-import {
-  type ProductSpecEntry,
-  serializeProductDetails,
-  splitSpecLine,
-} from "../utils/productDetails";
 
 interface AdminPanelProps {
   initialTab?: AdminTab;
@@ -40,6 +38,8 @@ type AdminSort = "newest" | "oldest" | "price_asc" | "price_desc" | "name_asc" |
 const inputClass =
   "mt-1 w-full rounded-xl border border-[#c9d8e8] bg-white px-3.5 py-2 text-sm text-[#12233a] placeholder:text-[#8b99ab] focus:border-[#0072bc] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0072bc]/25";
 
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -52,14 +52,17 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
   const signOut = useAuthStore((s) => s.signOut);
   const adminOrders = useOrderStore((s) => s.adminOrders);
-  const fetchAdminOrders = useOrderStore((s) => s.fetchAdminOrders);
-  const pendingOrdersCount = adminOrders.filter(
-    (o) => (o.status ?? "pending") === "pending",
-  ).length;
+  const isAdmin = currentUser?.role === "admin";
 
-  useEffect(() => {
-    void fetchAdminOrders({ page: 1, limit: 10 });
-  }, [fetchAdminOrders]);
+  const pendingOrdersQuery = useQuery({
+    queryKey: ["admin-pending-orders-count"],
+    queryFn: () => fetchAdminOrdersApi({ page: 1, limit: 1, status: "pending" }),
+    enabled: isAdmin,
+    retry: false,
+  });
+  const pendingOrdersCount =
+    pendingOrdersQuery.data?.pagination.total ??
+    adminOrders.filter((o) => (o.status ?? "pending") === "pending").length;
 
   const [tab, setTab] = useState<AdminTab>(initialTab);
 
@@ -83,22 +86,19 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
   const [stock, setStock] = useState("10");
   const [category, setCategory] = useState("");
   const [sku, setSku] = useState("");
-  const [brand, setBrand] = useState("");
   const [description, setDescription] = useState("");
-  const [highlights, setHighlights] = useState<string[]>([""]);
-  const [specRows, setSpecRows] = useState<ProductSpecEntry[]>([{ label: "", value: "" }]);
-  const [warranty, setWarranty] = useState("");
-  const [deliveryInfo, setDeliveryInfo] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isActive, setIsActive] = useState(true);
   const [prodTaxEnabled, setProdTaxEnabled] = useState<boolean>(true);
+  const [prodTaxRateId, setProdTaxRateId] = useState<string>("");
   const [prodTaxType, setProdTaxType] = useState("VAT");
   const [prodTaxPct, setProdTaxPct] = useState("");
   const [prodPriceIncludesTax, setProdPriceIncludesTax] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | string | null>(null);
+  const [confirmDeleteImageId, setConfirmDeleteImageId] = useState<string | null>(null);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
   const [importSummary, setImportSummary] = useState<{
@@ -106,8 +106,6 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
     errors: string[];
   } | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
-
-  const isAdmin = currentUser?.role === "admin";
 
   useEffect(() => {
     if (!imageFile) {
@@ -150,9 +148,46 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
     enabled: isAdmin && (tab === "media" || editorOpen),
   });
 
+  const allCategoriesQuery = useQuery({
+    queryKey: ["admin-all-categories"],
+    queryFn: async () => {
+      const publicCats = await fetchCategories().catch(() => [] as string[]);
+      const allProducts: Product[] = [];
+      let currentPage = 1;
+      let totalPages = 1;
+      try {
+        do {
+          const res = await fetchAdminProductsPage({ page: currentPage, limit: 100 });
+          allProducts.push(...res.products);
+          totalPages = res.pagination.total_pages || 1;
+          currentPage += 1;
+        } while (currentPage <= totalPages && currentPage <= 10);
+      } catch {
+        // Keep whatever pages loaded cleanly
+      }
+      return {
+        categories: Array.from(
+          new Set([
+            ...publicCats,
+            ...allProducts.map((p) => p.category).filter(Boolean),
+          ]),
+        ).sort(),
+        allProducts,
+      };
+    },
+    enabled: isAdmin,
+  });
+
+  const taxRatesQuery = useQuery({
+    queryKey: ["admin-tax-rates"],
+    queryFn: () => fetchAdminTaxRatesApi().catch(() => []),
+    enabled: isAdmin && editorOpen,
+  });
+
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ["admin-dashboard"] });
     void queryClient.invalidateQueries({ queryKey: ["admin-products"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-all-categories"] });
     void queryClient.invalidateQueries({ queryKey: ["admin-uploads"] });
     void queryClient.invalidateQueries({ queryKey: ["products"] });
     void queryClient.invalidateQueries({ queryKey: ["categories"] });
@@ -165,16 +200,12 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
     setStock("10");
     setCategory("");
     setSku("");
-    setBrand("");
     setDescription("");
-    setHighlights([""]);
-    setSpecRows([{ label: "", value: "" }]);
-    setWarranty("");
-    setDeliveryInfo("");
     setImageUrl("");
     setImageFile(null);
     setIsActive(true);
     setProdTaxEnabled(true);
+    setProdTaxRateId("");
     setProdTaxType("VAT");
     setProdTaxPct("");
     setProdPriceIncludesTax(false);
@@ -195,22 +226,12 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
     setStock(String(product.stock ?? 0));
     setCategory(product.category);
     setSku(product.sku ?? "");
-    setBrand(product.brand ?? "");
     setDescription(product.description);
-    setHighlights(
-      product.highlights && product.highlights.length > 0 ? product.highlights : [""],
-    );
-    setSpecRows(
-      product.specs && product.specs.length > 0
-        ? product.specs.map(splitSpecLine)
-        : [{ label: "", value: "" }],
-    );
-    setWarranty(product.warranty ?? "");
-    setDeliveryInfo(product.deliveryInfo ?? "");
     setImageUrl(product.image.startsWith("data:") ? "" : product.image);
     setImageFile(null);
     setIsActive(product.isActive ?? true);
     setProdTaxEnabled(product.taxEnabled ?? true);
+    setProdTaxRateId(product.taxRateId ?? "");
     setProdTaxType(product.taxType ?? "VAT");
     setProdTaxPct(product.taxPercentage !== undefined ? String(product.taxPercentage) : "");
     setProdPriceIncludesTax(product.priceIncludesTax ?? false);
@@ -218,14 +239,7 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
     setEditorOpen(true);
   };
 
-  const serializedDescription = serializeProductDetails({
-    summary: description,
-    brand,
-    highlights,
-    specs: specRows,
-    warranty,
-    deliveryInfo,
-  });
+  const trimmedDescription = description.trim();
 
   const saveProductMutation = useMutation({
     mutationFn: async () => {
@@ -239,34 +253,42 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
       if (!Number.isFinite(parsedStock) || parsedStock < 0) {
         throw new Error("Stock cannot be negative.");
       }
-      if (serializedDescription.length > 5000) {
-        throw new Error("Combined description & specifications exceed the 5,000-character backend limit.");
+      if (trimmedDescription.length > 5000) {
+        throw new Error("Description exceeds the 5,000-character backend limit.");
       }
       const parsedTaxPct = prodTaxPct.trim() ? Number(prodTaxPct) : undefined;
       if (parsedTaxPct !== undefined && (!Number.isFinite(parsedTaxPct) || parsedTaxPct < 0 || parsedTaxPct > 100)) {
         throw new Error("Tax percentage must be between 0 and 100.");
       }
 
+      const isEdit = editingId !== null;
       const payload = {
         name: name.trim(),
         price: parsedPrice,
         stock: Math.floor(parsedStock),
         category: category.trim(),
-        description: serializedDescription,
-        sku: sku.trim() || undefined,
+        description: trimmedDescription,
+        sku: isEdit ? sku.trim() : sku.trim() || undefined,
         is_active: isActive,
-        image_url: imageUrl.trim() || undefined,
+        image_url: isEdit ? imageUrl.trim() : imageUrl.trim() || undefined,
         imageFile,
         ...(parsedTaxPct !== undefined
           ? {
               tax_enabled: prodTaxEnabled,
+              tax_rate_id: prodTaxRateId || (isEdit ? "" : undefined),
               tax_type: prodTaxType.trim() || "VAT",
               tax_percentage: parsedTaxPct,
               price_includes_tax: prodPriceIncludesTax,
             }
           : prodTaxEnabled === false
             ? { tax_enabled: false }
-            : {}),
+            : isEdit
+              ? {
+                  tax_enabled: true,
+                  tax_rate_id: "",
+                  tax_type: "",
+                }
+              : {}),
       };
 
       if (editingId !== null) {
@@ -332,10 +354,13 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
   const deleteImageMutation = useMutation({
     mutationFn: (id: string) => deleteAdminImage(id),
     onSuccess: () => {
+      setMediaError(null);
+      setConfirmDeleteImageId(null);
       void queryClient.invalidateQueries({ queryKey: ["admin-uploads"] });
       onNotify("Image deleted from library.");
     },
     onError: (err) => {
+      setConfirmDeleteImageId(null);
       setMediaError(err instanceof Error ? err.message : "Unable to delete image.");
     },
   });
@@ -385,8 +410,12 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
   const adminProducts = productsQuery.data?.products ?? [];
   const pagination = productsQuery.data?.pagination;
   const existingCategories = Array.from(
-    new Set(adminProducts.map((p) => p.category).filter(Boolean)),
+    new Set([
+      ...(allCategoriesQuery.data?.categories ?? []),
+      ...adminProducts.map((p) => p.category).filter(Boolean),
+    ]),
   ).sort();
+  const catalogProductsForMediaCheck = allCategoriesQuery.data?.allProducts ?? adminProducts;
   const effectivePreview = previewUrl || imageUrl.trim() || null;
 
   const copyImageUrl = async (img: AdminImageItem) => {
@@ -1043,19 +1072,9 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                             <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${tint.pill}`}>
                               {p.category}
                             </span>
-                            {p.brand && (
-                              <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 text-[10px] font-semibold text-[#123C70]">
-                                {p.brand}
-                              </span>
-                            )}
                             {p.sku && (
                               <span className="rounded bg-[#F5F7FA] px-1.5 py-0.5 text-[10px] font-semibold text-[#687386]">
                                 {p.sku}
-                              </span>
-                            )}
-                            {p.specs && p.specs.length > 0 && (
-                              <span className="rounded bg-[#EEF5FC] px-1.5 py-0.5 text-[10px] font-semibold text-[#123C70]">
-                                {p.specs.length} specs
                               </span>
                             )}
                             {p.taxEnabled && p.taxPercentage !== undefined && (
@@ -1252,7 +1271,7 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
             <div>
               <h2 className="text-base font-bold text-[#12233a]">Upload Product Images</h2>
               <p className="text-xs text-[#5b6b80]">
-                Images are stored in MySQL (`POST /admin/uploads`) and served at `/uploads/&lt;id&gt;`. Max 5 MB (JPEG, PNG, GIF, WebP).
+                Uploaded images are stored securely in your media library and ready to attach to products. Max 5 MB (JPEG, PNG, GIF, WebP).
               </p>
             </div>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#0072bc] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0b4f99]">
@@ -1263,7 +1282,14 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                 disabled={uploadImageMutation.isPending}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) uploadImageMutation.mutate(file);
+                  if (file) {
+                    if (file.size > MAX_UPLOAD_BYTES) {
+                      setMediaError("Image file exceeds the 5 MB maximum limit.");
+                    } else {
+                      setMediaError(null);
+                      uploadImageMutation.mutate(file);
+                    }
+                  }
                   e.target.value = "";
                 }}
                 className="sr-only"
@@ -1320,14 +1346,56 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                       >
                         Copy URL
                       </button>
-                      <button
-                        type="button"
-                        disabled={deleteImageMutation.isPending}
-                        onClick={() => deleteImageMutation.mutate(img.id)}
-                        className="rounded-full border border-red-200 px-3 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
-                      >
-                        Delete
-                      </button>
+                      {confirmDeleteImageId === img.id ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-semibold text-amber-800">
+                            Used by{" "}
+                            {
+                              catalogProductsForMediaCheck.filter(
+                                (p) =>
+                                  p.image.includes(`/uploads/${img.id}`) ||
+                                  p.image === img.image_url,
+                              ).length
+                            }{" "}
+                            product(s):
+                          </span>
+                          <button
+                            type="button"
+                            disabled={deleteImageMutation.isPending}
+                            onClick={() => deleteImageMutation.mutate(img.id)}
+                            className="rounded-full bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-700"
+                          >
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteImageId(null)}
+                            className="rounded-full border border-[#c9d8e8] px-2.5 py-1 text-[11px] font-semibold text-[#5b6b80]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={deleteImageMutation.isPending}
+                          onClick={() => {
+                            const usedCount = catalogProductsForMediaCheck.filter(
+                              (p) =>
+                                p.image.includes(`/uploads/${img.id}`) ||
+                                p.image === img.image_url,
+                            ).length;
+                            if (usedCount > 0) {
+                              setConfirmDeleteImageId(img.id);
+                            } else {
+                              deleteImageMutation.mutate(img.id);
+                            }
+                          }}
+                          className="rounded-full border border-red-200 px-3 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                 </li>
@@ -1423,7 +1491,7 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="editor-category" className="block text-xs font-semibold text-[#33465f]">
                     Category
@@ -1434,18 +1502,6 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
                     placeholder="Electronics"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="editor-brand" className="block text-xs font-semibold text-[#33465f]">
-                    Brand (optional)
-                  </label>
-                  <input
-                    id="editor-brand"
-                    value={brand}
-                    onChange={(e) => setBrand(e.target.value)}
-                    placeholder="CG / Sony / Samsung"
                     className={inputClass}
                   />
                 </div>
@@ -1466,166 +1522,24 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="editor-desc" className="block text-xs font-semibold text-[#33465f]">
-                    Overview / Description
+                    Description
                   </label>
                   <span
                     className={`text-[11px] font-medium ${
-                      serializedDescription.length > 4800 ? "text-rose-600" : "text-[#687386]"
+                      trimmedDescription.length > 4800 ? "text-rose-600" : "text-[#687386]"
                     }`}
                   >
-                    {serializedDescription.length} / 5,000 chars total
+                    {trimmedDescription.length} / 5,000 chars
                   </span>
                 </div>
                 <textarea
                   id="editor-desc"
-                  rows={2}
+                  rows={3}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Short product summary shown in cards and overview..."
+                  placeholder="Product description..."
                   className={inputClass}
                 />
-              </div>
-
-              {/* About This Product Highlights */}
-              <div className="rounded-xl border border-[#e3e9f0] bg-[#f8fafd] p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-[#12233a]">About This Product (Highlights)</p>
-                    <p className="text-[11px] text-[#5b6b80]">
-                      Key features shown as a checkmark list on the product page.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setHighlights((prev) => [...prev, ""])}
-                    className="rounded-full border border-[#c9d8e8] bg-white px-3 py-1 text-[11px] font-semibold text-[#123C70] hover:border-[#123C70]"
-                  >
-                    + Add Highlight
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {highlights.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <input
-                        aria-label={`Highlight ${idx + 1}`}
-                        value={item}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
-                          setHighlights((prev) =>
-                            prev.map((h, i) => (i === idx ? nextVal : h)),
-                          );
-                        }}
-                        placeholder="e.g. 9 Cooking Preset Menu, Auto Shut-Off..."
-                        className="min-w-0 flex-1 rounded-lg border border-[#c9d8e8] bg-white px-3 py-1.5 text-xs text-[#12233a] placeholder:text-[#8b99ab] focus:border-[#0072bc] focus:outline-none"
-                      />
-                      {highlights.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setHighlights((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label={`Remove highlight ${idx + 1}`}
-                          className="rounded-lg border border-[#e3e9f0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#687386] hover:text-rose-700"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Technical Specifications (At a glance + Spec Table) */}
-              <div className="rounded-xl border border-[#e3e9f0] bg-[#f8fafd] p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-[#12233a]">
-                      Technical Specifications
-                    </p>
-                    <p className="text-[11px] text-[#5b6b80]">
-                      First 6 rows also appear under &ldquo;At a glance&rdquo; below the product photo.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSpecRows((prev) => [...prev, { label: "", value: "" }])
-                    }
-                    className="rounded-full border border-[#c9d8e8] bg-white px-3 py-1 text-[11px] font-semibold text-[#123C70] hover:border-[#123C70]"
-                  >
-                    + Add Specification
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {specRows.map((row, idx) => (
-                    <div key={idx} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-                      <input
-                        aria-label={`Specification ${idx + 1} label`}
-                        value={row.label}
-                        onChange={(e) => {
-                          const nextLabel = e.target.value;
-                          setSpecRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, label: nextLabel } : r)),
-                          );
-                        }}
-                        placeholder="Spec name (e.g. Capacity)"
-                        className="min-w-0 rounded-lg border border-[#c9d8e8] bg-white px-3 py-1.5 text-xs text-[#12233a] placeholder:text-[#8b99ab] focus:border-[#0072bc] focus:outline-none"
-                      />
-                      <input
-                        aria-label={`Specification ${idx + 1} value`}
-                        value={row.value}
-                        onChange={(e) => {
-                          const nextValue = e.target.value;
-                          setSpecRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, value: nextValue } : r)),
-                          );
-                        }}
-                        placeholder="Value (e.g. 7.2 Liter)"
-                        className="min-w-0 rounded-lg border border-[#c9d8e8] bg-white px-3 py-1.5 text-xs text-[#12233a] placeholder:text-[#8b99ab] focus:border-[#0072bc] focus:outline-none"
-                      />
-                      {specRows.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSpecRows((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label={`Remove specification ${idx + 1}`}
-                          className="rounded-lg border border-[#e3e9f0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#687386] hover:text-rose-700"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Warranty & Delivery Notes */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="editor-warranty" className="block text-xs font-semibold text-[#33465f]">
-                    Warranty Coverage (optional)
-                  </label>
-                  <input
-                    id="editor-warranty"
-                    value={warranty}
-                    onChange={(e) => setWarranty(e.target.value)}
-                    placeholder="e.g. 1 Year Brand Warranty"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="editor-delivery" className="block text-xs font-semibold text-[#33465f]">
-                    Delivery Note (optional)
-                  </label>
-                  <input
-                    id="editor-delivery"
-                    value={deliveryInfo}
-                    onChange={(e) => setDeliveryInfo(e.target.value)}
-                    placeholder="e.g. Free delivery inside Kathmandu Valley"
-                    className={inputClass}
-                  />
-                </div>
               </div>
 
               <div className="rounded-xl border border-[#e3e9f0] bg-[#f4f7fb] p-4 space-y-3">
@@ -1645,7 +1559,17 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                     id="editor-image-file"
                     type="file"
                     accept="image/jpeg,image/png,image/gif,image/webp"
-                    onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
+                    onChange={(e) => {
+                      const chosen = e.target.files?.[0] ?? null;
+                      if (chosen && chosen.size > MAX_UPLOAD_BYTES) {
+                        setFormError("Image file exceeds the 5 MB maximum limit.");
+                        setImageFile(null);
+                        e.target.value = "";
+                        return;
+                      }
+                      setFormError(null);
+                      setImageFile(chosen);
+                    }}
                     className="mt-1 block w-full text-xs text-[#33465f]"
                   />
                 </div>
@@ -1714,17 +1638,66 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
                 </div>
                 {prodTaxEnabled && (
                   <div className="grid gap-3 sm:grid-cols-2">
+                    {(taxRatesQuery.data ?? []).length > 0 && (
+                      <div className="sm:col-span-2">
+                        <label htmlFor="editor-tax-preset" className="block text-xs font-semibold text-[#33465f]">
+                          Tax Rate Preset
+                        </label>
+                        <select
+                          id="editor-tax-preset"
+                          value={prodTaxRateId}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setProdTaxRateId(nextId);
+                            const matched = (taxRatesQuery.data ?? []).find((r) => r.id === nextId);
+                            if (matched) {
+                              setProdTaxType(matched.name);
+                              setProdTaxPct(String(matched.rate));
+                            }
+                          }}
+                          className={inputClass}
+                        >
+                          <option value="">Use store default / custom</option>
+                          {(taxRatesQuery.data ?? []).map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name} ({r.rate}%)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div>
                       <label htmlFor="editor-tax-type" className="block text-xs font-semibold text-[#33465f]">
                         Tax Type
                       </label>
-                      <input
+                      <select
                         id="editor-tax-type"
-                        value={prodTaxType}
-                        onChange={(e) => setProdTaxType(e.target.value)}
-                        placeholder="VAT"
+                        value={["VAT", "GST", "Sales Tax", "Service Tax"].includes(prodTaxType) ? prodTaxType : "CUSTOM"}
+                        onChange={(e) => {
+                          if (e.target.value === "CUSTOM") {
+                            setProdTaxType("");
+                          } else {
+                            setProdTaxType(e.target.value);
+                          }
+                        }}
                         className={inputClass}
-                      />
+                      >
+                        <option value="VAT">VAT</option>
+                        <option value="GST">GST</option>
+                        <option value="Sales Tax">Sales Tax</option>
+                        <option value="Service Tax">Service Tax</option>
+                        <option value="CUSTOM">Custom label...</option>
+                      </select>
+                      {!["VAT", "GST", "Sales Tax", "Service Tax"].includes(prodTaxType) && (
+                        <input
+                          type="text"
+                          aria-label="Custom product tax type"
+                          value={prodTaxType}
+                          onChange={(e) => setProdTaxType(e.target.value)}
+                          placeholder="Enter custom tax type"
+                          className={inputClass}
+                        />
+                      )}
                     </div>
                     <div>
                       <label htmlFor="editor-tax-pct" className="block text-xs font-semibold text-[#33465f]">

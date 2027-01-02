@@ -68,9 +68,11 @@ describe("admin API dashboard fallback", () => {
     ]);
 
     const lines = csv.split("\r\n");
-    expect(lines[0]).toBe("ID,Name,SKU,Category,Price (Rs.),Stock,Status,Image URL,Description");
+    expect(lines[0]).toBe(
+      "ID,Name,SKU,Category,Price (Rs.),Stock,Status,Tax Enabled,Tax Type,Tax Rate (%),Price Includes Tax,Image URL,Description",
+    );
     expect(lines[1]).toBe(
-      'p1,"Studio ""Pro"" Speaker",ELEC-003,Electronics,19999,8,Active,https://example.com/speaker.jpg,"Rich sound, deep bass"',
+      'p1,"Studio ""Pro"" Speaker",ELEC-003,Electronics,19999,8,Active,true,,,,https://example.com/speaker.jpg,"Rich sound, deep bass"',
     );
   });
 

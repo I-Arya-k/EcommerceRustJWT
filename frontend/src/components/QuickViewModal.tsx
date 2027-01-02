@@ -1,23 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  fetchLocationAreasApi,
+  fetchLocationCitiesApi,
+  fetchLocationRegionsApi,
+} from "../api/checkout";
+import { fetchPublicTaxSettingsApi } from "../api/tax";
 import { formatPrice } from "../format";
 import { getMaxCartQuantity, useCartStore } from "../store/cartStore";
 import { useCompareStore } from "../store/compareStore";
 import { useRecentStore } from "../store/recentStore";
 import type { Product } from "../types";
-import { splitSpecLine } from "../utils/productDetails";
 import {
   MAP_PRESET_LOCATIONS,
   buildDeliveryLocation,
   calculateShippingFee,
+  findRegionCityAreaByLabel,
   getDeliveryZone,
 } from "../utils/shippingDistance";
+import { resolveProductTax } from "../utils/tax";
 import {
   CartIcon,
-  CheckIcon,
   CloseIcon,
   MapPinIcon,
   SearchIcon,
-  ShieldIcon,
   StarIcon,
 } from "./Icons";
 
@@ -41,7 +47,7 @@ const QUICK_DELIVERY_PRESETS = MAP_PRESET_LOCATIONS.filter((loc) =>
   ["ktm-center", "lalitpur", "bhaktapur", "pokhara"].includes(loc.id),
 );
 
-type DetailTab = "overview" | "specifications" | "warranty";
+type DetailTab = "overview" | "specifications";
 
 const GALLERY_VIEWS = [
   { id: "front", label: "Main view", imgClass: "object-cover scale-100" },
@@ -50,12 +56,8 @@ const GALLERY_VIEWS = [
 ] as const;
 
 function buildProductSpecs(product: Product): SpecRow[] {
-  const rows: SpecRow[] = [];
+  const rows: SpecRow[] = [{ label: "Category", value: product.category }];
 
-  if (product.brand) {
-    rows.push({ label: "Brand", value: product.brand });
-  }
-  rows.push({ label: "Category", value: product.category });
   if (product.sku) {
     rows.push({ label: "SKU / Model", value: product.sku });
   }
@@ -69,64 +71,7 @@ function buildProductSpecs(product: Product): SpecRow[] {
           : "Out of stock",
   });
 
-  if (product.colorway) {
-    rows.push({ label: "Colorway / Finish", value: product.colorway });
-  }
-
-  let featureIndex = 0;
-  (product.specs ?? []).forEach((entry) => {
-    const parsed = splitSpecLine(entry);
-    if (parsed.label === "Feature") {
-      featureIndex += 1;
-      rows.push({
-        label: `Key Spec ${featureIndex}`,
-        value: parsed.value,
-      });
-    } else {
-      rows.push(parsed);
-    }
-  });
-
-  if (product.warranty) {
-    rows.push({ label: "Warranty", value: product.warranty });
-  }
-  if (product.deliveryInfo) {
-    rows.push({ label: "Delivery", value: product.deliveryInfo });
-  }
-
   return rows;
-}
-
-function buildAtAGlanceSpecs(product: Product): SpecRow[] {
-  const customSpecs = (product.specs ?? []).map((entry, idx) => {
-    const parsed = splitSpecLine(entry);
-    return parsed.label === "Feature"
-      ? { label: `Key Spec ${idx + 1}`, value: parsed.value }
-      : parsed;
-  });
-  return customSpecs.slice(0, 6);
-}
-
-function buildProductHighlights(product: Product): string[] {
-  if (product.highlights && product.highlights.length > 0) {
-    return product.highlights;
-  }
-  const points: string[] = [];
-  if (product.specs && product.specs.length > 0) {
-    points.push(...product.specs);
-  }
-  if (product.longDescription) {
-    product.longDescription
-      .split(/(?<=[.!?])\s+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 10)
-      .forEach((sentence) => {
-        if (!points.some((p) => p.toLowerCase() === sentence.toLowerCase())) {
-          points.push(sentence);
-        }
-      });
-  }
-  return points.slice(0, 8);
 }
 
 export function QuickViewModal({
@@ -144,7 +89,6 @@ export function QuickViewModal({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [isZooming, setIsZooming] = useState(false);
   const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
-  const [emiOpen, setEmiOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [specSearch, setSpecSearch] = useState("");
 
@@ -162,13 +106,67 @@ export function QuickViewModal({
   const toggleCompare = useCompareStore((s) => s.toggleCompare);
   const recordView = useRecentStore((s) => s.recordView);
 
+  const taxSettingsQuery = useQuery({
+    queryKey: ["tax-settings"],
+    queryFn: () => fetchPublicTaxSettingsApi().catch(() => null),
+    staleTime: 60_000,
+    retry: false,
+    enabled: Boolean(product),
+  });
+
+  const backendPresetsQuery = useQuery({
+    queryKey: ["quick-view-location-presets"],
+    enabled: Boolean(product),
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: async () => {
+      const regions = await fetchLocationRegionsApi();
+      if (regions.length === 0) return null;
+      const presets: Array<{
+        id: string;
+        label: string;
+        regionId: string;
+        regionName: string;
+        cityId: string;
+        cityName: string;
+        areaId: string;
+        areaName: string;
+        deliveryFee: number;
+        lat: number;
+        lng: number;
+      }> = [];
+      for (const region of regions.slice(0, 2)) {
+        const cities = await fetchLocationCitiesApi(region.id);
+        for (const city of cities.slice(0, 3)) {
+          const areas = await fetchLocationAreasApi(city.id);
+          for (const area of areas.slice(0, 3)) {
+            const geo = findRegionCityAreaByLabel(`${area.name}, ${city.name}, ${region.name}`);
+            presets.push({
+              id: area.id,
+              label: `${area.name}, ${city.name}`,
+              regionId: region.id,
+              regionName: region.name,
+              cityId: city.id,
+              cityName: city.name,
+              areaId: area.id,
+              areaName: area.name,
+              deliveryFee: area.deliveryFee ?? 100,
+              lat: area.lat ?? geo?.area.lat ?? 27.7172,
+              lng: area.lng ?? geo?.area.lng ?? 85.324,
+            });
+          }
+        }
+      }
+      return presets.length > 0 ? presets : null;
+    },
+  });
+
   useEffect(() => {
     if (!product) return;
     setQuantity(1);
     setActiveImageIdx(0);
     setLightboxOpen(false);
     setIsZooming(false);
-    setEmiOpen(false);
     setActiveTab("overview");
     setSpecSearch("");
     recordView(product.id);
@@ -206,11 +204,6 @@ export function QuickViewModal({
     );
   }, [allSpecs, specSearch]);
 
-  const highlights = useMemo(() => {
-    if (!product) return [];
-    return buildProductHighlights(product);
-  }, [product]);
-
   const relatedProducts = useMemo(() => {
     if (!product || allProducts.length === 0) return [];
     const others = allProducts.filter((p) => String(p.id) !== String(product.id));
@@ -222,11 +215,6 @@ export function QuickViewModal({
     );
     return [...sameCategory, ...remaining].slice(0, 5);
   }, [allProducts, product]);
-
-  const atAGlanceSpecs = useMemo(() => {
-    if (!product) return [];
-    return buildAtAGlanceSpecs(product);
-  }, [product]);
 
   if (!product) return null;
 
@@ -245,7 +233,7 @@ export function QuickViewModal({
       ? Math.round((savingsAmount / product.originalPrice) * 100)
       : 0;
 
-  const emi12Monthly = Math.max(100, Math.round(product.price / 12));
+  const taxBreakdown = resolveProductTax(product, 1, taxSettingsQuery.data);
 
   const averageRating =
     typeof product.rating === "number" && product.rating > 0
@@ -435,49 +423,21 @@ export function QuickViewModal({
                   </div>
                 </div>
               </div>
-
-              {/* At a glance (renders only when admin/catalog specifications exist) */}
-              {atAGlanceSpecs.length > 0 && (
-                <section className="space-y-4 border-t border-slate-200 pt-6">
-                  <h3 className="text-base font-bold text-[#111827]">At a glance</h3>
-                  <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
-                    {atAGlanceSpecs.map((spec) => (
-                      <div key={`${spec.label}-${spec.value}`} className="border-t border-slate-200 pt-2.5">
-                        <p className="text-[11px] font-medium text-slate-500">{spec.label}</p>
-                        <p className="mt-0.5 text-xs font-bold text-[#111827]">{spec.value}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => jumpToSection("specifications", "pdp-specifications")}
-                    className="inline-flex items-center rounded-full bg-[#e8f1fb] px-4 py-2 text-xs font-semibold text-[#0e3a73] transition hover:bg-[#dce9f8]"
-                  >
-                    See all {allSpecs.length} specifications
-                  </button>
-                </section>
-              )}
             </div>
 
             {/* Right Column: Purchase & Offers */}
             <div className="flex flex-col">
-              {/* Brand / SKU / Compare / Share */}
+              {/* Category / SKU / Compare / Share */}
               <div className="flex items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  {product.brand && (
-                    <span className="rounded-md bg-[#eef4fb] px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-[#0e3a73]">
-                      {product.brand}
-                    </span>
-                  )}
-                  {product.sku ? (
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                    {product.category}
+                  </span>
+                  {product.sku && (
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                       {product.sku}
                     </span>
-                  ) : !product.brand ? (
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                      {product.category}
-                    </span>
-                  ) : null}
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -578,48 +538,19 @@ export function QuickViewModal({
                   </div>
                 )}
                 <p className="mt-1.5 text-[11px] text-slate-400">
-                  {product.taxEnabled && product.taxPercentage !== undefined
+                  {taxBreakdown.taxEnabled && taxBreakdown.taxRate > 0
                     ? `${
-                        product.priceIncludesTax
-                          ? `Price includes ${product.taxPercentage}% ${product.taxType ?? "VAT"}.`
-                          : `Plus ${product.taxPercentage}% ${product.taxType ?? "VAT"} at checkout.`
-                      } Distance delivery fee applies by area.`
+                        taxBreakdown.priceIncludesTax
+                          ? `Price includes ${taxBreakdown.taxRate}% ${taxBreakdown.taxName}.`
+                          : `Plus ${taxBreakdown.taxRate}% ${taxBreakdown.taxName} at checkout.`
+                      } Delivery fee applies by area.`
                     : "Delivery fee is calculated by your chosen region, city, and area at checkout."}
                 </p>
               </div>
 
-              {/* Expandable EMI row */}
-              <div className="mt-4 rounded-xl border border-slate-200 bg-white">
-                <button
-                  type="button"
-                  onClick={() => setEmiOpen((prev) => !prev)}
-                  aria-expanded={emiOpen}
-                  className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-[#111827]"
-                >
-                  <span>
-                    EMI from{" "}
-                    <strong className="font-bold">Rs. {emi12Monthly.toLocaleString("en-IN")}</strong>{" "}
-                    a month
-                  </span>
-                  <span className="text-slate-500">{emiOpen ? "Hide" : "View plans"}</span>
-                </button>
-                {emiOpen && (
-                  <div className="grid grid-cols-2 gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-3 text-[11px] sm:grid-cols-4">
-                    {[3, 6, 9, 12].map((months) => (
-                      <div key={months} className="rounded-lg bg-white p-2 text-center shadow-2xs">
-                        <p className="font-semibold text-slate-500">{months} mo</p>
-                        <p className="font-bold text-[#111827]">
-                          Rs. {Math.round(product.price / months).toLocaleString("en-IN")}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
               {/* Quantity Stepper + Add to Cart + Buy Now */}
-              <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                <div className="inline-flex items-center rounded-full border border-slate-200 bg-white p-1">
+              <div className="mt-4 flex flex-wrap items-center gap-2 sm:gap-2.5">
+                <div className="inline-flex shrink-0 items-center rounded-full border border-slate-200 bg-white p-1">
                   <button
                     type="button"
                     onClick={() => setQuantity((q) => Math.max(1, q - 1))}
@@ -656,38 +587,42 @@ export function QuickViewModal({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={outOfStock || atMaxInCart}
-                  onClick={() => {
-                    onAddToCart(product, quantity);
-                    onClose();
-                  }}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#123C70] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0E315C] disabled:cursor-not-allowed disabled:bg-[#F5F7FA] disabled:text-[#687386]"
-                >
-                  <CartIcon className="h-4 w-4" />
-                  {outOfStock
-                    ? "Out of stock"
-                    : atMaxInCart
-                      ? `Max in cart (${maxStock})`
-                      : "Add to cart"}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={outOfStock || atMaxInCart}
-                  onClick={() => {
-                    if (onBuyNow) {
-                      onBuyNow(product, quantity);
-                    } else {
+                <div className="grid min-w-[200px] flex-1 grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={outOfStock || atMaxInCart}
+                    onClick={() => {
                       onAddToCart(product, quantity);
                       onClose();
-                    }
-                  }}
-                  className="inline-flex flex-1 items-center justify-center rounded-lg bg-[#F5B82E] px-5 py-2.5 text-sm font-bold text-[#202B3C] transition hover:bg-[#e5a920] disabled:cursor-not-allowed disabled:bg-[#F5F7FA] disabled:text-[#687386]"
-                >
-                  Buy now
-                </button>
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#123C70] px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-[#0E315C] disabled:cursor-not-allowed disabled:bg-[#F5F7FA] disabled:text-[#687386] sm:gap-2 sm:px-4 sm:text-sm"
+                  >
+                    <CartIcon className="h-4 w-4 shrink-0" />
+                    <span>
+                      {outOfStock
+                        ? "Out of stock"
+                        : atMaxInCart
+                          ? `Max (${maxStock})`
+                          : "Add to cart"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={outOfStock || atMaxInCart}
+                    onClick={() => {
+                      if (onBuyNow) {
+                        onBuyNow(product, quantity);
+                      } else {
+                        onAddToCart(product, quantity);
+                        onClose();
+                      }
+                    }}
+                    className="inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-[#F5B82E] px-3 py-2.5 text-xs font-bold text-[#202B3C] transition hover:bg-[#e5a920] disabled:cursor-not-allowed disabled:bg-[#F5F7FA] disabled:text-[#687386] sm:px-4 sm:text-sm"
+                  >
+                    Buy now
+                  </button>
+                </div>
               </div>
 
               {(outOfStock || atMaxInCart) && (
@@ -698,43 +633,88 @@ export function QuickViewModal({
                 </p>
               )}
 
-              {/* Service / Delivery Estimator / Warranty Rows */}
+              {/* Delivery Estimator */}
               <div className="mt-5 divide-y divide-slate-200 border-t border-slate-200 text-xs">
                 <div className="flex items-start gap-3 py-3.5">
                   <MapPinIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#0e3a73]" />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-bold text-[#111827]">
-                        {product.deliveryInfo || "Pre-purchase delivery & fee check"}
+                        Pre-purchase delivery &amp; fee check
                       </p>
                       {deliveryLocation && (
                         <span className="rounded-full bg-[#eef4fb] px-2.5 py-0.5 text-[11px] font-bold text-[#0e3a73]">
-                          Est. Rs. {calculateShippingFee(deliveryLocation.distanceKm).toLocaleString("en-IN")}
+                          Est.{" "}
+                          {formatPrice(
+                            deliveryLocation.deliveryFee ??
+                              calculateShippingFee(deliveryLocation.distanceKm),
+                          )}
                         </span>
                       )}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {QUICK_DELIVERY_PRESETS.map((preset) => {
-                        const selected = deliveryLocation?.label === preset.label;
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() =>
-                              setDeliveryLocation(
-                                buildDeliveryLocation(preset.lat, preset.lng, preset.label),
-                              )
-                            }
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
-                              selected
-                                ? "border-[#0e3a73] bg-[#0e3a73] text-white"
-                                : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                            }`}
-                          >
-                            {preset.label}
-                          </button>
-                        );
-                      })}
+                      {backendPresetsQuery.isPending ? (
+                        <span className="text-[11px] text-slate-400">
+                          Loading delivery areas...
+                        </span>
+                      ) : backendPresetsQuery.data && backendPresetsQuery.data.length > 0
+                        ? backendPresetsQuery.data.map((preset) => {
+                            const selected =
+                              deliveryLocation?.areaId === preset.areaId ||
+                              deliveryLocation?.area === preset.areaName;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() =>
+                                  setDeliveryLocation(
+                                    buildDeliveryLocation(
+                                      preset.lat,
+                                      preset.lng,
+                                      preset.label,
+                                      {
+                                        regionId: preset.regionId,
+                                        cityId: preset.cityId,
+                                        areaId: preset.areaId,
+                                        region: preset.regionName,
+                                        city: preset.cityName,
+                                        area: preset.areaName,
+                                        deliveryFee: preset.deliveryFee,
+                                      },
+                                    ),
+                                  )
+                                }
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                  selected
+                                    ? "border-[#0e3a73] bg-[#0e3a73] text-white"
+                                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })
+                        : QUICK_DELIVERY_PRESETS.map((preset) => {
+                            const selected = deliveryLocation?.label === preset.label;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() =>
+                                  setDeliveryLocation(
+                                    buildDeliveryLocation(preset.lat, preset.lng, preset.label),
+                                  )
+                                }
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                  selected
+                                    ? "border-[#0e3a73] bg-[#0e3a73] text-white"
+                                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
                     </div>
                     <p className="mt-1.5 text-[11px] text-slate-500">
                       {deliveryLocation
@@ -743,31 +723,9 @@ export function QuickViewModal({
                     </p>
                   </div>
                 </div>
-                {product.warranty && (
-                  <div className="flex items-start gap-3 py-3">
-                    <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#0e3a73]" />
-                    <div>
-                      <p className="font-bold text-[#111827]">{product.warranty}</p>
-                      <button
-                        type="button"
-                        onClick={() => jumpToSection("warranty", "pdp-warranty")}
-                        className="mt-0.5 text-[11px] font-semibold text-[#0072bc] hover:underline"
-                      >
-                        See what&apos;s covered
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
 
               <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => jumpToSection("warranty", "pdp-warranty")}
-                  className="rounded-full border border-slate-200 px-3.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:text-[#111827]"
-                >
-                  Delivery &amp; warranty
-                </button>
                 <button
                   type="button"
                   onClick={handleShareProduct}
@@ -786,7 +744,6 @@ export function QuickViewModal({
                 [
                   { id: "overview", label: "Overview", target: "pdp-overview" },
                   { id: "specifications", label: "Specifications", target: "pdp-specifications" },
-                  { id: "warranty", label: "Warranty & delivery", target: "pdp-warranty" },
                 ] as const
               ).map((tab) => {
                 const selected = activeTab === tab.id;
@@ -812,27 +769,17 @@ export function QuickViewModal({
 
           {/* About this product */}
           <section id="pdp-overview" className="grid gap-6 border-b border-slate-200 py-8 md:grid-cols-[220px_minmax(0,1fr)]">
-            <h3 className="text-lg font-bold text-[#111827]">About this product</h3>
+            <h3 className="text-lg font-bold text-[#111827]">Description</h3>
             <div>
-              {product.description || product.longDescription ? (
-                <p className="mb-4 text-sm leading-relaxed text-slate-600">
-                  {product.longDescription || product.description}
+              {product.description ? (
+                <p className="text-sm leading-relaxed text-slate-600 whitespace-pre-line">
+                  {product.description}
                 </p>
-              ) : null}
-              {highlights.length > 0 ? (
-                <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
-                  {highlights.map((item) => (
-                    <li key={item} className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-700">
-                      <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : !product.description && !product.longDescription ? (
+              ) : (
                 <p className="text-xs text-slate-500">
-                  Detailed product highlights have not been added yet.
+                  No description provided for this product.
                 </p>
-              ) : null}
+              )}
             </div>
           </section>
 
@@ -874,40 +821,6 @@ export function QuickViewModal({
             </div>
           </section>
 
-          {/* Warranty & delivery */}
-          <section
-            id="pdp-warranty"
-            className="grid gap-6 border-b border-slate-200 py-8 md:grid-cols-[220px_minmax(0,1fr)]"
-          >
-            <h3 className="text-lg font-bold text-[#111827]">Warranty &amp; delivery</h3>
-            <div className="grid gap-6 sm:grid-cols-2">
-              <div className="space-y-1.5 text-xs leading-relaxed text-slate-600">
-                <p className="text-sm font-bold text-[#111827]">Warranty</p>
-                {product.warranty ? (
-                  <>
-                    <p className="font-semibold text-[#111827]">{product.warranty}</p>
-                    <p className="text-slate-500">
-                      Keep your invoice for warranty support. Coverage depends on the product and brand terms.
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-slate-500">
-                    No separate warranty term entered for this listing. Keep your invoice for order support.
-                  </p>
-                )}
-              </div>
-              <div className="space-y-1.5 text-xs leading-relaxed text-slate-600">
-                <p className="text-sm font-bold text-[#111827]">Delivery and help</p>
-                {product.deliveryInfo && (
-                  <p className="font-semibold text-[#111827]">{product.deliveryInfo}</p>
-                )}
-                <p>
-                  Choose your delivery location at checkout to confirm availability and live distance delivery charges.
-                </p>
-              </div>
-            </div>
-          </section>
-
           {/* You might also like */}
           {relatedProducts.length > 0 && onSelectProduct && (
             <section className="pt-6">
@@ -935,9 +848,9 @@ export function QuickViewModal({
                       />
                     </div>
                     <div className="mt-2.5 min-w-0 flex-1">
-                      {(rel.brand || rel.category) && (
+                      {rel.category && (
                         <span className="inline-block rounded bg-[#eef4fb] px-1.5 py-0.5 text-[10px] font-bold text-[#0e3a73]">
-                          {rel.brand ?? rel.category}
+                          {rel.category}
                         </span>
                       )}
                       <p className="mt-1 line-clamp-2 text-xs font-bold text-[#111827]">
