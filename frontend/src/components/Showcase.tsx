@@ -2,8 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { formatPrice } from "../format";
 import { getMaxCartQuantity } from "../store/cartStore";
 import type { Product, TaxSettings } from "../types";
-import { getEntityHighlight } from "../utils/entityHighlights";
-import { ArrowRightIcon } from "./Icons";
+import { ArrowRightIcon, CartIcon, CategoryStickerIcon } from "./Icons";
 import { ProductCard } from "./ProductCard";
 
 const fallbackFor = (p?: Product) => (e: { currentTarget: HTMLImageElement }) => {
@@ -17,16 +16,26 @@ const offPct = (p: Product) =>
     ? Math.round((1 - p.price / p.originalPrice) * 100)
     : 0;
 
-const CATEGORY_DESCRIPTIONS: Record<string, string> = {
-  Appliances: "Refrigerators, washers & home comfort",
-  Electronics: "Headphones, wearables & studio audio",
-  Mobiles: "Smartphones & everyday connectivity",
-  "TV & Audio": "Smart TVs, QLED displays & speakers",
-  Kitchen: "Cookers, cookware & daily appliances",
-  Accessories: "Backpacks, notebooks & carry gear",
-  Home: "Lighting, drinkware & modern living",
-  Workspace: "Keyboards, mats & desk essentials",
-};
+const savedAmount = (p: Product) =>
+  p.originalPrice && p.originalPrice > p.price ? p.originalPrice - p.price : 0;
+
+const BENTO_THEMES = [
+  "bg-[#F6C82E]", // Warm Amber Yellow
+  "bg-[#A4D4EE]", // Sky Blue
+  "bg-[#FCE3D7]", // Soft Peach
+  "bg-[#DCF2EA]", // Soft Mint
+  "bg-[#ECE7FC]", // Soft Lavender
+  "bg-[#E3EFFA]", // Soft Powder Blue
+  "bg-[#FEF1C7]", // Soft Cream Gold
+  "bg-[#F3E8FF]", // Soft Lilac
+] as const;
+
+const SAVINGS_PASTEL_THEMES = [
+  "bg-[#FEF2C7]", // Warm buttercream
+  "bg-[#DCF2EA]", // Soft mint
+  "bg-[#ECE7FC]", // Soft lavender
+  "bg-[#E2EFFA]", // Soft sky
+] as const;
 
 const BUDGET_BANDS = [
   {
@@ -36,18 +45,14 @@ const BUDGET_BANDS = [
     hint: "Smart home & kitchen upgrades",
     min: "",
     max: "5000",
-    tint: "border-[#CCE7D8] bg-[#F3FAF6]",
-    badgeClass: "bg-[#EAF5EF] text-[#16865B]",
   },
   {
     id: "5k-20k",
-    badge: "Sweet Spot",
+    badge: "Value Picks",
     title: "Rs. 5,000 - 20,000",
     hint: "Audio gear, gadgets & daily picks",
     min: "5000",
     max: "20000",
-    tint: "border-[#D6E6F7] bg-[#EEF5FC]",
-    badgeClass: "bg-white text-[#123C70]",
   },
   {
     id: "20k-50k",
@@ -56,8 +61,6 @@ const BUDGET_BANDS = [
     hint: "Smartphones, TVs & appliances",
     min: "20000",
     max: "50000",
-    tint: "border-[#F7E5B7] bg-[#FEFBF2]",
-    badgeClass: "bg-[#FEF7E6] text-[#9A6700]",
   },
   {
     id: "above-50k",
@@ -66,8 +69,6 @@ const BUDGET_BANDS = [
     hint: "QLED screens & major appliances",
     min: "50000",
     max: "",
-    tint: "border-[#E3D6F5] bg-[#F7F4FC]",
-    badgeClass: "bg-[#F3EEFA] text-[#5B3D99]",
   },
 ] as const;
 
@@ -100,6 +101,23 @@ function takeUniqueProducts(
   return picked;
 }
 
+function getFeatureBullets(product: Product): string[] {
+  if (product.highlights && product.highlights.length > 0) {
+    return product.highlights.slice(0, 3);
+  }
+  if (product.specs && product.specs.length > 0) {
+    return product.specs.slice(0, 3);
+  }
+  if (product.description) {
+    const parts = product.description
+      .split(/[.|•\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 3 && s.toLowerCase() !== product.name.toLowerCase());
+    if (parts.length > 0) return parts.slice(0, 3);
+  }
+  return [product.category, product.sku ? `Model: ${product.sku}` : "Official Nepal Warranty"];
+}
+
 interface ShowcaseProps {
   products: Product[];
   taxSettings?: TaxSettings | null;
@@ -119,7 +137,9 @@ export function Showcase({
   onQuickView,
   onAddToCart,
 }: ShowcaseProps) {
-  const [dealsTab, setDealsTab] = useState<string>("All");
+  const [savingsTab, setSavingsTab] = useState<string>("Everything");
+  const [finderCategory, setFinderCategory] = useState<string>("");
+  const [finderBudgetIdx, setFinderBudgetIdx] = useState<number>(1);
   const trendingTrackRef = useRef<HTMLUListElement>(null);
 
   const categories = useMemo(
@@ -127,31 +147,11 @@ export function Showcase({
     [products],
   );
 
-  // Interactive category tabs for Featured Deals
-  const dealTabs = useMemo(() => ["All", ...categories.slice(0, 5)], [categories]);
+  const savingsTabs = useMemo(() => ["Everything", ...categories.slice(0, 5)], [categories]);
 
-  const featuredDeals = useMemo(() => {
-    const discounted = products.filter((p) => offPct(p) > 0);
-    if (discounted.length === 0) return [];
-    const scoped =
-      dealsTab === "All"
-        ? discounted
-        : discounted.filter((p) => p.category === dealsTab);
-    return [...scoped]
-      .sort((a, b) => {
-        const dDiff = offPct(b) - offPct(a);
-        if (dDiff !== 0) return dDiff;
-        const aStock = getMaxCartQuantity(a) > 0 ? 1 : 0;
-        const bStock = getMaxCartQuantity(b) > 0 ? 1 : 0;
-        return bStock - aStock;
-      })
-      .slice(0, 4);
-  }, [dealsTab, products]);
-
-  // Distinct items for Best Sellers, Trending Products, Promotional Collection, and Recently Added
-  const { bestSellers, trendingProducts, promoCollection, recentlyAdded } =
+  const { seasonalSpotlight, seasonalGrid, biggestSavingsLead, biggestSavingsTiles, bestSellers, recentlyAdded } =
     useMemo(() => {
-      const usedIds = new Set<string>(featuredDeals.map((p) => String(p.id)));
+      const usedIds = new Set<string>();
 
       const bestPool = [...products].sort((a, b) => {
         const scoreA = (a.rating ?? 0) * 1000 + (a.reviewCount ?? 0);
@@ -159,8 +159,24 @@ export function Showcase({
         if (scoreB !== scoreA) return scoreB - scoreA;
         return b.price - a.price;
       });
-      const best = takeUniqueProducts(bestPool, usedIds, 4, products);
-      best.forEach((p) => usedIds.add(String(p.id)));
+
+      const spotlight = bestPool[0];
+      if (spotlight) usedIds.add(String(spotlight.id));
+
+      const rowCards = takeUniqueProducts(bestPool, usedIds, 3, products);
+      rowCards.forEach((p) => usedIds.add(String(p.id)));
+
+      const discountedPool = products
+        .filter((p) => savingsTab === "Everything" || p.category === savingsTab)
+        .sort((a, b) => {
+          const sDiff = savedAmount(b) - savedAmount(a);
+          if (sDiff !== 0) return sDiff;
+          const pctDiff = offPct(b) - offPct(a);
+          if (pctDiff !== 0) return pctDiff;
+          return b.price - a.price;
+        });
+      const savingsLead = discountedPool[0];
+      const savingsTiles = discountedPool.slice(1, 5);
 
       const categoryInterleaved: Product[] = [];
       const maxCatLen = Math.max(
@@ -170,13 +186,10 @@ export function Showcase({
       for (let round = 0; round < maxCatLen; round += 1) {
         for (const cat of categories) {
           const itemsInCat = products.filter((p) => p.category === cat);
-          if (itemsInCat[round]) {
-            categoryInterleaved.push(itemsInCat[round]);
-          }
+          if (itemsInCat[round]) categoryInterleaved.push(itemsInCat[round]);
         }
       }
-      const trending = takeUniqueProducts(categoryInterleaved, usedIds, 8, products);
-      trending.forEach((p) => usedIds.add(String(p.id)));
+      const best = takeUniqueProducts(categoryInterleaved, usedIds, 4, products);
 
       const newestFirst = [...products].sort((a, b) => {
         if (a.createdAt && b.createdAt) {
@@ -185,44 +198,27 @@ export function Showcase({
         }
         return String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
       });
-      const recent = newestFirst.slice(0, 4);
-
-      const promoSorted = [...products].sort((a, b) => {
-        const saveA = a.originalPrice && a.originalPrice > a.price ? a.originalPrice - a.price : 0;
-        const saveB = b.originalPrice && b.originalPrice > b.price ? b.originalPrice - b.price : 0;
-        if (saveB !== saveA) return saveB - saveA;
-        return b.price - a.price;
-      });
-      const leadPromo = promoSorted[0];
-      const promoExcludes = new Set<string>(leadPromo ? [String(leadPromo.id)] : []);
-      const supportingPromo = takeUniqueProducts(
-        newestFirst,
-        promoExcludes,
-        3,
-        promoSorted.slice(1),
-      );
 
       return {
+        seasonalSpotlight: spotlight,
+        seasonalGrid: rowCards,
+        biggestSavingsLead: savingsLead,
+        biggestSavingsTiles: savingsTiles,
         bestSellers: best,
-        trendingProducts: trending,
-        promoCollection: { lead: leadPromo, supporting: supportingPromo },
-        recentlyAdded: recent,
+        recentlyAdded: newestFirst.slice(0, 4),
       };
-    }, [categories, featuredDeals, products]);
+    }, [categories, products, savingsTab]);
 
   const brands = useMemo(() => {
     const map = new Map<string, number>();
     for (const p of products) {
       const clean = p.brand?.trim();
-      if (clean) {
-        map.set(clean, (map.get(clean) ?? 0) + 1);
-      }
+      if (clean) map.set(clean, (map.get(clean) ?? 0) + 1);
     }
     return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
   }, [products]);
 
-  const jumpToCatalog = (cat = "") => {
-    onSelectCategory(cat);
+  const scrollToCatalog = () => {
     window.setTimeout(() => {
       requestAnimationFrame(() => {
         const el =
@@ -232,7 +228,19 @@ export function Showcase({
     }, 35);
   };
 
-  const scrollTrending = (direction: -1 | 1) => {
+  const jumpToCatalog = (cat = "") => {
+    onSelectCategory(cat);
+    scrollToCatalog();
+  };
+
+  const handleGuidedFind = () => {
+    if (finderCategory) onSelectCategory(finderCategory);
+    const chosenBand = BUDGET_BANDS[finderBudgetIdx];
+    if (chosenBand && onApplyBudget) onApplyBudget(chosenBand.min, chosenBand.max);
+    scrollToCatalog();
+  };
+
+  const scrollBestSellers = (direction: -1 | 1) => {
     trendingTrackRef.current?.scrollBy?.({
       left: direction * 340,
       behavior: "smooth",
@@ -240,149 +248,121 @@ export function Showcase({
   };
 
   return (
-    <div className="min-w-0 space-y-8 sm:space-y-12">
-      {/* C. Explore Categories: Top 2 Wide Editorial Feature Tiles + Grid Below */}
-      <section aria-label="Explore Categories">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <span className="inline-block rounded-md bg-[#EEF5FC] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#123C70]">
-              Departments
-            </span>
-            <h2 className="mt-1.5 text-xl font-bold tracking-tight text-[#202B3C] sm:text-2xl">
-              Explore Categories
-            </h2>
-            <p className="mt-1 text-xs text-[#687386] sm:text-sm">
-              Jump directly into the department you are shopping for today.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => jumpToCatalog("")}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#123C70] hover:underline"
-          >
-            <span>View All</span>
-            <ArrowRightIcon className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <ul className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-6">
-          {categories.map((cat, idx) => {
-            const catProducts = products.filter((p) => p.category === cat);
-            const sample = catProducts[0];
-            const tint = getEntityHighlight(cat);
-            const isTopRow = idx < 2 && categories.length >= 2;
-            const spanClass = isTopRow
-              ? "col-span-2 sm:col-span-1 lg:col-span-3"
-              : idx >= categories.length - (Math.max(0, categories.length - 2) % 3) &&
-                  (categories.length - 2) % 3 === 1
-                ? "col-span-2 lg:col-span-6"
-                : idx >= categories.length - (Math.max(0, categories.length - 2) % 3) &&
-                    (categories.length - 2) % 3 === 2
-                  ? "col-span-1 lg:col-span-3"
-                  : "col-span-1 lg:col-span-2";
-            const desc =
-              CATEGORY_DESCRIPTIONS[cat] ??
-              `${catProducts.length} product${catProducts.length === 1 ? "" : "s"}`;
-
-            return (
-              <li key={cat} className={spanClass}>
-                <button
-                  type="button"
-                  onClick={() => jumpToCatalog(cat)}
-                  className={`group flex h-full w-full items-center justify-between gap-2.5 rounded-xl border ${tint.border} ${tint.card} ${
-                    isTopRow ? "min-h-[110px] p-4 sm:min-h-[146px] sm:p-6" : "min-h-[96px] p-3 sm:min-h-[118px] sm:p-4"
-                  } text-left transition hover:-translate-y-0.5 hover:shadow-md`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <span className="inline-block rounded bg-white/85 px-1.5 py-0.5 text-[10px] font-bold text-[#123C70] sm:px-2">
-                      {catProducts.length} {catProducts.length === 1 ? "item" : "items"}
-                    </span>
-                    <h3
-                      className={`mt-1.5 truncate font-extrabold tracking-tight text-[#202B3C] group-hover:text-[#123C70] sm:mt-2 ${
-                        isTopRow ? "text-base sm:text-xl" : "text-xs sm:text-base"
-                      }`}
-                    >
-                      {cat}
-                    </h3>
-                    <p className="mt-0.5 hidden line-clamp-2 text-xs text-[#687386] sm:block">
-                      {desc}
-                    </p>
-                  </div>
-
-                  <div
-                    className={`shrink-0 overflow-hidden rounded-lg border border-white bg-white shadow-2xs sm:rounded-xl ${
-                      isTopRow ? "h-16 w-16 sm:h-28 sm:w-28" : "h-12 w-12 sm:h-20 sm:w-20"
-                    }`}
-                  >
-                    <img
-                      src={sample?.image}
-                      alt=""
-                      loading="lazy"
-                      onError={fallbackFor(sample)}
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                    />
-                  </div>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      {/* D. Featured Deals + Interactive Tabs + Live Promo Collect Strip */}
-      {featuredDeals.length > 0 && (
-        <section aria-label="Featured Deals" className="rounded-xl border border-[#F7E5B7] bg-[#FEFBF2] p-3.5 sm:p-7">
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+    <div className="min-w-0 space-y-10 sm:space-y-14">
+      {/* Section 1: Featured Seasonal Strip (CG Digital "Seasonal Essentials Live!" — 1 Wide Mint Spotlight + 3 Clean Cards) */}
+      {seasonalSpotlight && (
+        <section aria-label="Seasonal Essentials Live" className="min-w-0">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <span className="inline-block rounded-md bg-[#F5B82E]/25 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#9A6700]">
-                Deals &amp; Offers
-              </span>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-[#202B3C] sm:text-2xl">
-                Featured Deals
+              <h2 className="text-2xl font-extrabold tracking-tight text-[#141C24] sm:text-[34px]">
+                Seasonal Essentials Live!
               </h2>
-              <p className="mt-1 text-xs text-[#687386] sm:text-sm">
-                Switch tabs to explore top price drops across departments.
+              <p className="mt-1 text-sm text-[#475569] sm:text-base">
+                Find What You Need &middot; Click &ldquo;View All&rdquo; to Explore All Variants.
               </p>
             </div>
-
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => jumpToCatalog(dealsTab === "All" ? "" : dealsTab)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#123C70] hover:underline"
+                onClick={() => jumpToCatalog("")}
+                className="inline-flex items-center gap-1 text-sm font-bold text-[#0F4683] hover:underline sm:text-[15px]"
               >
-                <span>View All</span>
-                <ArrowRightIcon className="h-3.5 w-3.5" />
+                <span>View all</span>
+                <span>&rsaquo;</span>
               </button>
             </div>
           </div>
 
-          <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 sm:mb-5 sm:flex-wrap sm:gap-2 sm:overflow-visible sm:pb-0" role="tablist" aria-label="Deal department tabs">
-            {dealTabs.map((tab) => {
-              const selected = dealsTab === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setDealsTab(tab)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition sm:px-3.5 sm:py-1.5 ${
-                    selected
-                      ? "bg-[#123C70] text-white shadow-2xs"
-                      : "border border-[#E5E9F0] bg-white text-[#687386] hover:border-[#123C70]/40 hover:text-[#202B3C]"
-                  }`}
-                >
-                  {tab === "All" ? "All Deals" : tab}
-                </button>
-              );
-            })}
-          </div>
+          <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-5">
+            {/* Wide Pastel Mint Feature Card (matches CG Digital's left green spotlight card) */}
+            <li className="sm:col-span-2 lg:col-span-2">
+              {(() => {
+                const p = seasonalSpotlight;
+                const pct = offPct(p);
+                const out = getMaxCartQuantity(p) <= 0;
+                const bullets = getFeatureBullets(p);
+                return (
+                  <div className="flex h-full flex-col justify-between rounded-2xl bg-[#A8E6CE] p-5 text-[#141C24] transition hover:shadow-md sm:p-6">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="inline-flex items-center rounded-full bg-white px-3.5 py-1 text-xs font-bold text-[#0F4683] shadow-2xs sm:text-sm">
+                        {p.brand || p.category}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onQuickView(p)}
+                        className="text-xs font-semibold text-[#0F4683] hover:underline sm:text-sm"
+                      >
+                        Quick view
+                      </button>
+                    </div>
 
-          <ul className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
-            {featuredDeals.map((product) => (
+                    <div className="my-3 grid grid-cols-[1fr_118px] items-center gap-3 sm:grid-cols-[1fr_144px]">
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onQuickView(p)}
+                          className="text-left text-2xl font-extrabold leading-tight text-[#141C24] hover:text-[#0F4683] sm:text-[28px]"
+                        >
+                          {p.name}
+                        </button>
+                        <ul className="mt-3 space-y-1.5 text-sm font-medium text-[#141C24] sm:text-[15px]">
+                          {bullets.map((line, i) => (
+                            <li key={i} className="flex items-start gap-2">
+                              <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0F4683]" />
+                              <span className="line-clamp-1">{line}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onQuickView(p)}
+                        aria-label={`Inspect ${p.name}`}
+                        className="h-28 w-full overflow-hidden rounded-xl bg-white/95 p-1.5 shadow-xs sm:h-36"
+                      >
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          onError={fallbackFor(p)}
+                          className="h-full w-full rounded-lg object-cover"
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-end justify-between gap-2 pt-2">
+                      <div>
+                        <p className="text-2xl font-extrabold text-[#141C24] sm:text-[30px]">
+                          {formatPrice(p.price)}
+                        </p>
+                        {p.originalPrice && pct > 0 && (
+                          <p className="flex items-center gap-1.5 text-sm">
+                            <span className="text-[#334155] line-through">
+                              {formatPrice(p.originalPrice)}
+                            </span>
+                            <span className="font-bold text-[#0F4683]">{pct}% off</span>
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={out}
+                        onClick={() => onAddToCart(p)}
+                        aria-label={`Quick buy ${p.name}`}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#0F4683] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0B3566] disabled:bg-white/60 disabled:text-[#64748B]"
+                      >
+                        <CartIcon className="h-4 w-4" />
+                        <span>{out ? "Out of stock" : "Add to cart"}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </li>
+
+            {/* 3 White Cards next to Spotlight */}
+            {seasonalGrid.map((product) => (
               <ProductCard
-                key={`deal-${product.id}`}
+                key={`season-${product.id}`}
                 product={product}
                 taxSettings={taxSettings}
                 variant="showcase"
@@ -394,21 +374,306 @@ export function Showcase({
         </section>
       )}
 
-      {/* Interactive Shop by Budget Quick Finder */}
-      {onApplyBudget && (
-        <section aria-label="Shop by Budget">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <span className="inline-block rounded-md bg-[#F3EEFA] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#5B3D99]">
-                Quick Finder
-              </span>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-[#202B3C] sm:text-2xl">
-                Shop by Budget
-              </h2>
+      {/* Section 2: "Explore categories designed for your everyday needs" (CG Digital Pastel Bento Grid) */}
+      <section aria-label="Explore Categories">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <h2 className="text-2xl font-extrabold tracking-tight text-[#141C24] sm:text-[34px]">
+            Explore categories designed for your everyday needs
+          </h2>
+          <button
+            type="button"
+            onClick={() => jumpToCatalog("")}
+            className="inline-flex items-center gap-1 text-sm font-bold text-[#0F4683] hover:underline sm:text-[15px]"
+          >
+            <span>View All</span>
+            <ArrowRightIcon className="h-4 w-4" />
+          </button>
+        </div>
+
+        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-6">
+          {categories.map((cat, idx) => {
+            const catProducts = products.filter((p) => p.category === cat);
+            const sample = catProducts[0];
+            const listedItems = catProducts.slice(0, idx < 2 ? 4 : 3);
+            const bgTheme = BENTO_THEMES[idx % BENTO_THEMES.length];
+            const colSpan = idx < 2 ? "lg:col-span-3" : "lg:col-span-2";
+            return (
+              <li key={cat} className={colSpan}>
+                <div
+                  className={`group relative flex h-full items-stretch justify-between gap-3 overflow-hidden rounded-2xl ${bgTheme} p-5 transition duration-200 hover:-translate-y-0.5 hover:shadow-md sm:p-6 ${
+                    idx < 2 ? "min-h-[168px] sm:min-h-[192px]" : "min-h-[152px] sm:min-h-[172px]"
+                  }`}
+                >
+                  <div className="z-10 flex min-w-0 flex-1 flex-col justify-between">
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => jumpToCatalog(cat)}
+                        className={`text-left font-extrabold tracking-tight text-[#141C24] transition group-hover:text-[#0F4683] ${
+                          idx < 2 ? "text-2xl sm:text-[32px]" : "text-xl sm:text-[24px]"
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                      <ul className="mt-2.5 space-y-1.5">
+                        {listedItems.map((item) => (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              onClick={() => onQuickView(item)}
+                              className="block max-w-full truncate text-left text-sm font-medium text-[#141C24] transition hover:text-[#0F4683] hover:underline sm:text-[15px]"
+                            >
+                              {item.name}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => jumpToCatalog(cat)}
+                      className="mt-3 inline-flex w-fit items-center gap-1 text-xs font-bold text-[#0F4683] hover:underline sm:text-sm"
+                    >
+                      <span>{catProducts.length} {catProducts.length === 1 ? "item" : "items"}</span>
+                      <ArrowRightIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => jumpToCatalog(cat)}
+                    aria-label={`Browse ${cat}`}
+                    className={`relative shrink-0 self-center overflow-hidden rounded-xl bg-white/95 p-1 shadow-xs ${
+                      idx < 2 ? "h-28 w-28 sm:h-36 sm:w-36" : "h-24 w-24 sm:h-28 sm:w-28"
+                    }`}
+                  >
+                    {sample?.image ? (
+                      <img
+                        src={sample.image}
+                        alt={cat}
+                        loading="lazy"
+                        onError={fallbackFor(sample)}
+                        className="h-full w-full rounded-lg object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center">
+                        <CategoryStickerIcon category={cat} className="h-12 w-12" />
+                      </div>
+                    )}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {/* Section 3: "Biggest savings right now" (CG Digital Pastel Bento Savings Mosaic) */}
+      {biggestSavingsLead && (
+        <section aria-label="Biggest savings right now" className="min-w-0">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <h2 className="text-2xl font-extrabold tracking-tight text-[#141C24] sm:text-[34px]">
+              Biggest savings right now
+            </h2>
+            <button
+              type="button"
+              onClick={() => jumpToCatalog(savingsTab === "Everything" ? "" : savingsTab)}
+              className="inline-flex items-center gap-1 text-sm font-bold text-[#0F4683] hover:underline sm:text-[15px]"
+            >
+              <span>View all deals</span>
+              <span>&rsaquo;</span>
+            </button>
+          </div>
+
+          <div
+            className="mb-4 flex gap-2 overflow-x-auto pb-1 sm:mb-6 sm:flex-wrap sm:overflow-visible sm:pb-0"
+            role="tablist"
+            aria-label="Savings department tabs"
+          >
+            {savingsTabs.map((tab) => {
+              const selected = savingsTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setSavingsTab(tab)}
+                  className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-semibold transition sm:text-[15px] ${
+                    selected
+                      ? "bg-[#0F4683] text-white shadow-2xs"
+                      : "border border-[#E2E8F0] bg-white text-[#475569] hover:border-[#0F4683] hover:text-[#0F4683]"
+                  }`}
+                >
+                  {tab}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.05fr_1fr]">
+            {/* Large Left Pastel Savings Hero Card */}
+            {(() => {
+              const lead = biggestSavingsLead;
+              const saved = savedAmount(lead);
+              const out = getMaxCartQuantity(lead) <= 0;
+              return (
+                <div className="flex flex-col justify-between rounded-2xl bg-[#FCE4D8] p-6 text-[#141C24] transition hover:shadow-md sm:p-8">
+                  <div>
+                    <p className="text-sm font-bold text-[#334155] sm:text-base">
+                      {saved > 0 ? "Save" : lead.category}
+                    </p>
+                    <p className="text-4xl font-black tracking-tight text-[#141C24] sm:text-[46px]">
+                      {saved > 0 ? formatPrice(saved) : formatPrice(lead.price)}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onQuickView(lead)}
+                    className="my-5 block aspect-[16/11] w-full overflow-hidden rounded-xl bg-white p-2.5 shadow-2xs"
+                  >
+                    <img
+                      src={lead.image}
+                      alt={lead.name}
+                      onError={fallbackFor(lead)}
+                      className="h-full w-full rounded-lg object-cover transition duration-300 hover:scale-[1.03]"
+                    />
+                  </button>
+
+                  <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => onQuickView(lead)}
+                        className="line-clamp-2 text-left text-xl font-extrabold text-[#141C24] hover:text-[#0F4683] sm:text-[26px]"
+                      >
+                        {lead.name}
+                      </button>
+                      <div className="mt-1.5 flex items-baseline gap-2">
+                        <span className="text-xl font-extrabold text-[#0F4683] sm:text-[26px]">
+                          {formatPrice(lead.price)}
+                        </span>
+                        {lead.originalPrice && saved > 0 && (
+                          <span className="text-sm text-[#64748B] line-through sm:text-base">
+                            {formatPrice(lead.originalPrice)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={out}
+                      onClick={() => onAddToCart(lead)}
+                      className="shrink-0 rounded-full bg-[#0F4683] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0B3566] disabled:bg-white/70 disabled:text-[#64748B] sm:text-[15px]"
+                    >
+                      {out ? "Out of stock" : "Add to cart"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* 2x2 Right Pastel Savings Grid */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5">
+              {biggestSavingsTiles.map((item, idx) => {
+                const saved = savedAmount(item);
+                const tileBg = SAVINGS_PASTEL_THEMES[idx % SAVINGS_PASTEL_THEMES.length];
+                return (
+                  <button
+                    key={`sav-${item.id}`}
+                    type="button"
+                    onClick={() => onQuickView(item)}
+                    className={`group flex flex-col justify-between rounded-2xl ${tileBg} p-5 text-left text-[#141C24] transition hover:-translate-y-0.5 hover:shadow-md`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-base font-extrabold text-[#141C24] sm:text-lg">
+                        {saved > 0 ? `Save ${formatPrice(saved)}` : item.category}
+                      </span>
+                      <span className="text-xs font-semibold text-[#0F4683] opacity-0 transition group-hover:opacity-100">
+                        View &rarr;
+                      </span>
+                    </div>
+
+                    <div className="my-3 aspect-[16/10] w-full overflow-hidden rounded-xl bg-white p-2 shadow-2xs">
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        loading="lazy"
+                        onError={fallbackFor(item)}
+                        className="h-full w-full rounded-lg object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    </div>
+
+                    <div>
+                      <p className="line-clamp-1 text-base font-bold text-[#141C24] group-hover:text-[#0F4683] sm:text-[18px]">
+                        {item.name}
+                      </p>
+                      <div className="mt-1 flex items-baseline gap-2">
+                        <span className="text-lg font-extrabold text-[#141C24] sm:text-xl">
+                          {formatPrice(item.price)}
+                        </span>
+                        {item.originalPrice && saved > 0 && (
+                          <span className="text-xs text-[#64748B] line-through sm:text-sm">
+                            {formatPrice(item.originalPrice)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-            <span className="text-xs text-[#687386]">
-              Jump directly to items within your target Rs. range
-            </span>
+          </div>
+        </section>
+      )}
+
+      {/* Section 4: Find My Product & Shop by Budget */}
+      {onApplyBudget && (
+        <section id="product-advisor" aria-label="Shop by Budget" className="scroll-mt-32 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:p-6">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+            <div>
+              <h2 className="text-lg font-extrabold tracking-tight text-[#141C24] sm:text-xl">
+                Find My Product &middot; Shop by Budget
+              </h2>
+              <p className="mt-0.5 text-xs text-[#5A6573]">
+                Pick a department and price bracket to jump straight to matching products.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Select department"
+                value={finderCategory}
+                onChange={(e) => setFinderCategory(e.target.value)}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#141C24] focus:border-[#0F4683] focus:outline-none"
+              >
+                <option value="">All departments</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Select target budget"
+                value={finderBudgetIdx}
+                onChange={(e) => setFinderBudgetIdx(Number(e.target.value))}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#141C24] focus:border-[#0F4683] focus:outline-none"
+              >
+                {BUDGET_BANDS.map((band, idx) => (
+                  <option key={band.id} value={idx}>
+                    {band.title}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleGuidedFind}
+                className="rounded-full bg-[#0F4683] px-4 py-1.5 text-xs font-bold text-white transition hover:bg-[#0B3566]"
+              >
+                Find Products
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
@@ -418,27 +683,21 @@ export function Showcase({
                 type="button"
                 onClick={() => {
                   onApplyBudget(band.min, band.max);
-                  window.setTimeout(() => {
-                    requestAnimationFrame(() => {
-                      document
-                        .getElementById("all-products")
-                        ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-                    });
-                  }, 35);
+                  scrollToCatalog();
                 }}
-                className={`group flex flex-col justify-between rounded-xl border ${band.tint} p-3 text-left transition hover:-translate-y-0.5 hover:shadow-sm sm:p-4`}
+                className="group flex flex-col justify-between rounded-xl border border-[#E2E8F0] bg-white p-3 text-left transition hover:-translate-y-0.5 hover:border-[#0F4683] sm:p-4"
               >
-                <span className={`inline-block self-start rounded px-2 py-0.5 text-[10px] font-bold ${band.badgeClass}`}>
+                <span className="inline-block self-start rounded-full bg-[#EEF4FB] px-2.5 py-0.5 text-[10px] font-bold text-[#0F4683]">
                   {band.badge}
                 </span>
                 <div className="mt-2.5 flex items-center justify-between gap-2 sm:mt-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-[#202B3C] group-hover:text-[#123C70] sm:text-base">
+                    <p className="text-sm font-extrabold text-[#141C24] group-hover:text-[#0F4683] sm:text-base">
                       {band.title}
                     </p>
-                    <p className="mt-0.5 line-clamp-2 text-[11px] text-[#687386]">{band.hint}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] text-[#5A6573]">{band.hint}</p>
                   </div>
-                  <ArrowRightIcon className="h-4 w-4 shrink-0 text-[#123C70] transition group-hover:translate-x-0.5" />
+                  <ArrowRightIcon className="h-4 w-4 shrink-0 text-[#0F4683] transition group-hover:translate-x-0.5" />
                 </div>
               </button>
             ))}
@@ -446,93 +705,51 @@ export function Showcase({
         </section>
       )}
 
-      {/* E. Best Sellers (Ranked #1 - #4) */}
+      {/* Section 5: Popular Picks & New Arrivals */}
       {bestSellers.length > 0 && (
-        <section aria-label="Best Sellers" className="rounded-xl border border-[#CCE7D8] bg-[#F3FAF6] p-3.5 sm:p-7">
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <span className="inline-block rounded-md bg-[#EAF5EF] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#16865B]">
-                Customer Favorites
-              </span>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-[#202B3C] sm:text-2xl">
-                Best Sellers
-              </h2>
-              <p className="mt-1 text-xs text-[#687386] sm:text-sm">
-                Ranked top picks across UrbanMarket categories.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog("")}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#123C70] hover:underline"
-            >
-              <span>Explore All</span>
-              <ArrowRightIcon className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <ul className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
-            {bestSellers.map((product, index) => (
-              <ProductCard
-                key={`best-${product.id}`}
-                product={product}
-                taxSettings={taxSettings}
-                variant="showcase"
-                rankBadge={`#${index + 1} Pick`}
-                onAddToCart={onAddToCart}
-                onQuickView={onQuickView}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {/* F. Trending Products (Horizontal Carousel) */}
-      {trendingProducts.length > 0 && (
-        <section aria-label="Trending Products" className="min-w-0 rounded-xl border border-[#E5E9F0] bg-[#F5F7FA] p-3.5 sm:p-7">
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <span className="inline-block rounded-md bg-[#F3EEFA] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#5B3D99]">
-                Trending Carousel
-              </span>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-[#202B3C] sm:text-2xl">
-                Trending Products
-              </h2>
-              <p className="mt-1 text-xs text-[#687386] sm:text-sm">
-                Scroll horizontally to discover standout items across categories.
-              </p>
-            </div>
+        <section aria-label="Best Sellers" className="min-w-0">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <h2 className="text-2xl font-extrabold tracking-tight text-[#141C24] sm:text-[34px]">
+              Best Sellers
+            </h2>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => scrollTrending(-1)}
-                aria-label="Scroll trending products left"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E9F0] bg-white text-[#202B3C] transition hover:border-[#123C70]"
+                onClick={() => scrollBestSellers(-1)}
+                aria-label="Scroll best sellers left"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#141C24] transition hover:border-[#0F4683]"
               >
                 &lsaquo;
               </button>
               <button
                 type="button"
-                onClick={() => scrollTrending(1)}
-                aria-label="Scroll trending products right"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E9F0] bg-white text-[#202B3C] transition hover:border-[#123C70]"
+                onClick={() => scrollBestSellers(1)}
+                aria-label="Scroll best sellers right"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#141C24] transition hover:border-[#0F4683]"
               >
                 &rsaquo;
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToCatalog("")}
+                className="ml-1 inline-flex items-center gap-1 text-xs font-bold text-[#0F4683] hover:underline"
+              >
+                <span>View all</span>
+                <span>&rsaquo;</span>
               </button>
             </div>
           </div>
 
           <ul
             ref={trendingTrackRef}
-            className="flex w-full snap-x snap-mandatory gap-3 overflow-x-auto pb-2 sm:gap-4"
+            className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4"
           >
-            {trendingProducts.map((product) => (
+            {bestSellers.map((product) => (
               <ProductCard
-                key={`trend-${product.id}`}
+                key={`best-${product.id}`}
                 product={product}
                 taxSettings={taxSettings}
                 variant="showcase"
-                listItemClassName="w-[172px] shrink-0 snap-start sm:w-[275px]"
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />
@@ -541,225 +758,52 @@ export function Showcase({
         </section>
       )}
 
-      {/* G. Promotional Collection (1 Large Feature Card + 3 Supporting Cards) */}
-      {promoCollection.lead && (
-        <section aria-label="Promotional Collection" className="min-w-0 pt-1 sm:pt-2">
-          <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3 sm:mb-5">
-            <div>
-              <span className="inline-block rounded-md bg-[#FCEEF2] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#A62849]">
-                Curated Spotlight
-              </span>
-              <h2 className="mt-1 text-lg font-bold tracking-tight text-[#202B3C] sm:mt-1.5 sm:text-2xl">
-                Promotional Collection
-              </h2>
-              <p className="mt-0.5 text-xs text-[#687386] sm:mt-1 sm:text-sm">
-                Handpicked centerpiece showcase paired with complementary gear.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid min-w-0 gap-3.5 sm:gap-5 lg:grid-cols-[1.05fr_1fr]">
-            {(() => {
-              const lead = promoCollection.lead;
-              const savedRs =
-                lead.originalPrice && lead.originalPrice > lead.price
-                  ? lead.originalPrice - lead.price
-                  : 0;
-              const showLeadDesc =
-                lead.description &&
-                !lead.description.toLowerCase().startsWith(lead.name.toLowerCase());
-              return (
-                <div className="grid min-w-0 grid-cols-[108px_1fr] items-center gap-x-3.5 gap-y-3 rounded-xl border border-[#123C70]/15 bg-[#123C70] p-3.5 text-white sm:flex sm:flex-col sm:items-stretch sm:justify-between sm:p-7">
-                  <div className="col-start-2 row-start-1 min-w-0 sm:order-1">
-                    <span className="inline-block rounded-md bg-[#F5B82E] px-2 py-0.5 text-[10px] font-bold text-[#202B3C] sm:px-2.5 sm:text-[11px]">
-                      {savedRs > 0 ? `Save ${formatPrice(savedRs)}` : lead.category}
-                    </span>
-                    <h3 className="mt-1.5 line-clamp-2 text-base font-extrabold leading-snug tracking-tight text-white sm:mt-3 sm:line-clamp-none sm:text-2xl">
-                      {lead.name}
-                    </h3>
-                    {showLeadDesc && (
-                      <p className="mt-1 hidden text-xs leading-relaxed text-slate-200 sm:mt-1.5 sm:block sm:text-sm">
-                        {lead.description}
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onQuickView(lead)}
-                    className="col-start-1 row-start-1 block h-24 w-[108px] overflow-hidden rounded-lg bg-white sm:order-2 sm:my-5 sm:h-auto sm:aspect-[16/9] sm:w-full"
-                  >
-                    <img
-                      src={lead.image}
-                      alt={lead.name}
-                      onError={fallbackFor(lead)}
-                      className="h-full w-full object-cover transition duration-300 hover:scale-[1.03]"
-                    />
-                  </button>
-
-                  <div className="col-span-2 row-start-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3 sm:order-3 sm:border-t-0 sm:pt-0">
-                    <div>
-                      <span className="text-lg font-extrabold text-white sm:text-2xl">
-                        {formatPrice(lead.price)}
-                      </span>
-                      {lead.originalPrice && (
-                        <span className="ml-2 text-xs text-slate-300 line-through">
-                          {formatPrice(lead.originalPrice)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onQuickView(lead)}
-                        className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 sm:px-4 sm:py-2"
-                      >
-                        Details
-                      </button>
-                      <button
-                        type="button"
-                        disabled={getMaxCartQuantity(lead) <= 0}
-                        onClick={() => onAddToCart(lead)}
-                        className="rounded-lg bg-[#F5B82E] px-3.5 py-1.5 text-xs font-bold text-[#202B3C] transition hover:bg-[#e5a920] disabled:opacity-50 sm:px-4 sm:py-2"
-                      >
-                        {getMaxCartQuantity(lead) <= 0 ? "Out of stock" : "Add to Cart"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="grid min-w-0 gap-2.5 sm:grid-cols-1 sm:gap-4">
-              {promoCollection.supporting.map((item) => {
-                const discount = offPct(item);
-                const out = getMaxCartQuantity(item) <= 0;
-                const tint = getEntityHighlight(item.category);
-                return (
-                  <div
-                    key={`promo-sup-${item.id}`}
-                    className="flex min-w-0 items-center gap-3 rounded-xl border border-[#E5E9F0] bg-white p-3 transition hover:border-[#123C70]/35 hover:shadow-xs sm:gap-4 sm:p-4"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onQuickView(item)}
-                      className="h-16 w-20 shrink-0 overflow-hidden rounded-lg bg-[#F5F7FA] sm:h-20 sm:w-24"
-                    >
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        onError={fallbackFor(item)}
-                        className="h-full w-full object-cover"
-                      />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${tint.pill}`}>
-                          {item.category}
-                        </span>
-                        {discount > 0 && (
-                          <span className="rounded bg-[#F5B82E] px-1.5 py-0.5 text-[10px] font-bold text-[#202B3C]">
-                            -{discount}%
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onQuickView(item)}
-                        className="mt-1 block truncate text-left text-sm font-bold text-[#202B3C] hover:text-[#123C70]"
-                      >
-                        {item.name}
-                      </button>
-                      <div className="mt-1 flex items-baseline gap-2">
-                        <span className="text-sm font-extrabold text-[#123C70]">
-                          {formatPrice(item.price)}
-                        </span>
-                        {item.originalPrice && (
-                          <span className="text-xs text-[#687386] line-through">
-                            {formatPrice(item.originalPrice)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={out}
-                      onClick={() => onAddToCart(item)}
-                      className="shrink-0 rounded-lg bg-[#123C70] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#0E315C] disabled:bg-[#F5F7FA] disabled:text-[#687386]"
-                    >
-                      {out ? "Out" : "Add"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* H. Shop by Brands (Only rendered when real brand attributes exist in catalog) */}
+      {/* Shop by Brands (Only rendered when brand attributes exist) */}
       {brands.length > 0 && (
-        <section aria-label="Shop by Brands" className="border-t border-[#E5E9F0] pt-10">
-          <div className="mb-5">
-            <span className="inline-block rounded-md bg-[#ECFAF8] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#0E746B]">
-              Verified Brands
-            </span>
-            <h2 className="mt-1.5 text-xl font-bold tracking-tight text-[#202B3C] sm:text-2xl">
+        <section aria-label="Shop by Brands" className="border-t border-[#E2E8F0] pt-8">
+          <div className="mb-4">
+            <h2 className="text-xl font-extrabold tracking-tight text-[#141C24] sm:text-2xl">
               Shop by Brands
             </h2>
-            <p className="mt-1 text-xs text-[#687386] sm:text-sm">
-              Brands currently stocked in the UrbanMarket catalog.
-            </p>
           </div>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-            {brands.map((brand) => {
-              const tint = getEntityHighlight(brand.name);
-              return (
-                <li key={brand.name}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectBrand?.(brand.name);
-                      jumpToCatalog("");
-                    }}
-                    className={`flex w-full flex-col items-center justify-center rounded-xl border ${tint.border} ${tint.card} px-4 py-5 text-center transition hover:border-[#123C70]`}
-                  >
-                    <span className="text-sm font-extrabold tracking-tight text-[#123C70]">
-                      {brand.name}
-                    </span>
-                    <span className="mt-1 text-[11px] text-[#687386]">
-                      {brand.count} {brand.count === 1 ? "item" : "items"}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
+            {brands.map((brand) => (
+              <li key={brand.name}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectBrand?.(brand.name);
+                    jumpToCatalog("");
+                  }}
+                  className="flex w-full flex-col items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-5 text-center transition hover:border-[#0F4683] hover:bg-white"
+                >
+                  <span className="text-sm font-extrabold tracking-tight text-[#0F4683]">
+                    {brand.name}
+                  </span>
+                  <span className="mt-1 text-[11px] text-[#5A6573]">
+                    {brand.count} {brand.count === 1 ? "item" : "items"}
+                  </span>
+                </button>
+              </li>
+            ))}
           </ul>
         </section>
       )}
 
-      {/* I. Recently Added */}
+      {/* Recently Added */}
       {recentlyAdded.length > 0 && (
-        <section aria-label="Recently Added" className="rounded-xl border border-[#CBEFE9] bg-[#F4FBFB] p-3.5 sm:p-7">
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <span className="inline-block rounded-md bg-[#ECFAF8] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#0E746B]">
-                New Arrivals
-              </span>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-[#202B3C] sm:text-2xl">
-                Recently Added
-              </h2>
-              <p className="mt-1 text-xs text-[#687386] sm:text-sm">
-                Latest arrivals added to the store catalog.
-              </p>
-            </div>
+        <section aria-label="Recently Added" className="min-w-0">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <h2 className="text-2xl font-extrabold tracking-tight text-[#141C24] sm:text-[34px]">
+              New Arrivals
+            </h2>
             <button
               type="button"
               onClick={() => jumpToCatalog("")}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#123C70] hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#0F4683] hover:underline"
             >
               <span>Browse Catalog</span>
-              <ArrowRightIcon className="h-3.5 w-3.5" />
+              <span>&rsaquo;</span>
             </button>
           </div>
 

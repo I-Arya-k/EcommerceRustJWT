@@ -377,16 +377,13 @@ export function DeliveryLocationPicker({
       nextCity !== targetAreaName ? nextCity : null,
     ].filter(Boolean);
 
-    const backendFeeFallback =
-      remoteRegions && remoteRegions.length > 0 ? 100 : undefined;
-
     onChange(
       buildDeliveryLocation(lat, lng, composedParts.join(", "), {
         addressId: overrides?.addressId,
         regionId: regOpt?.id,
         cityId: cityOpt?.id,
         areaId: areaOpt?.id,
-        deliveryFee: areaOpt?.deliveryFee ?? backendFeeFallback,
+        deliveryFee: areaOpt?.deliveryFee,
         fullName: (overrides?.fullName ?? fullName).trim() || undefined,
         phone: (overrides?.phone ?? phone).trim() || undefined,
         region: nextRegion,

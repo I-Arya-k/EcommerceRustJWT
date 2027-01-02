@@ -135,11 +135,11 @@ export function QuickViewModal({
         lat: number;
         lng: number;
       }> = [];
-      for (const region of regions.slice(0, 2)) {
+      for (const region of regions.slice(0, 3)) {
         const cities = await fetchLocationCitiesApi(region.id);
         for (const city of cities.slice(0, 3)) {
           const areas = await fetchLocationAreasApi(city.id);
-          for (const area of areas.slice(0, 3)) {
+          for (const area of areas.slice(0, 5)) {
             const geo = findRegionCityAreaByLabel(`${area.name}, ${city.name}, ${region.name}`);
             presets.push({
               id: area.id,
@@ -150,7 +150,9 @@ export function QuickViewModal({
               cityName: city.name,
               areaId: area.id,
               areaName: area.name,
-              deliveryFee: area.deliveryFee ?? 100,
+              deliveryFee: area.deliveryFee ?? calculateShippingFee(
+                area.distanceKm ?? geo?.area ? buildDeliveryLocation(area.lat ?? geo?.area.lat ?? 27.7172, area.lng ?? geo?.area.lng ?? 85.324).distanceKm : 0,
+              ),
               lat: area.lat ?? geo?.area.lat ?? 27.7172,
               lng: area.lng ?? geo?.area.lng ?? 85.324,
             });

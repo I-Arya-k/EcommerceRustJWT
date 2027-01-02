@@ -2,7 +2,6 @@ import { formatPrice } from "../format";
 import { getMaxCartQuantity, useCartStore } from "../store/cartStore";
 import { useCompareStore } from "../store/compareStore";
 import type { Product, TaxSettings } from "../types";
-import { getEntityHighlight } from "../utils/entityHighlights";
 import { resolveProductTax } from "../utils/tax";
 import { CartIcon, StarIcon } from "./Icons";
 
@@ -12,11 +11,6 @@ interface ProductCardProps {
   onAddToCart: (product: Product) => void;
   onQuickView: (product: Product) => void;
   onNotify?: (message: string) => void;
-  /**
-   * "catalog" renders semantic <article> + canonical "Add <name> to cart" label.
-   * "showcase" renders the exact same card UI inside non-article showcase shelves
-   * so main catalog counts and unique accessibility labels stay unambiguous.
-   */
   variant?: "catalog" | "showcase";
   listItemClassName?: string;
   rankBadge?: string;
@@ -57,8 +51,7 @@ export function ProductCard({
   const emiMonthly = product.price >= 10000 ? Math.round(product.price / 12) : 0;
   const taxInfo = resolveProductTax(product, 1, taxSettings);
   const featureLine =
-    product.specs?.[0] ||
-    product.colorway ||
+    product.sku ||
     (product.description &&
     !product.description.toLowerCase().startsWith(product.name.toLowerCase())
       ? product.description
@@ -83,21 +76,19 @@ export function ProductCard({
       ? `Quick view ${product.name}`
       : `View details of ${product.name}`;
 
-  const categoryTint = getEntityHighlight(product.category);
-
   return (
     <li className={listItemClassName}>
       <ContainerTag
         aria-labelledby={headingId}
-        className="group flex h-full flex-col rounded-xl border border-[#E5E9F0] bg-white p-2.5 transition duration-200 hover:-translate-y-0.5 hover:border-[#123C70]/40 hover:shadow-[0_14px_30px_-14px_rgba(18,60,112,0.18)] sm:p-4"
+        className="group flex h-full flex-col rounded-xl border border-[#E2E8F0] bg-white p-2.5 transition duration-200 hover:-translate-y-0.5 hover:border-[#00529B]/50 hover:shadow-[0_12px_28px_-14px_rgba(0,82,155,0.22)] sm:p-4"
       >
-        {/* Image Window with Subtle Interactive Hover Overlay */}
-        <div className="relative overflow-hidden rounded-lg bg-[#F5F7FA]">
+        {/* Product Photo Frame */}
+        <div className="relative overflow-hidden rounded-lg border border-[#F1F5F9] bg-[#F8FAFC]">
           <button
             type="button"
             onClick={() => onQuickView(product)}
             aria-label={viewAriaLabel}
-            className="block aspect-square w-full overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70] sm:aspect-[4/3]"
+            className="block aspect-square w-full overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F4683] sm:aspect-[4/3]"
           >
             <img
               src={product.image}
@@ -116,20 +107,20 @@ export function ProductCard({
           </button>
 
           {rankBadge ? (
-            <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md bg-[#123C70] px-2 py-0.5 text-[10px] font-bold text-white shadow-2xs">
+            <span className="pointer-events-none absolute left-2 top-2 rounded bg-[#00529B] px-2 py-0.5 text-[10px] font-bold text-white shadow-2xs">
               {rankBadge}
             </span>
           ) : discountPct > 0 ? (
-            <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md bg-[#F5B82E] px-2 py-0.5 text-[11px] font-bold text-[#202B3C] shadow-2xs">
-              -{discountPct}%
+            <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-[#F5B82E] px-2 py-0.5 text-[10px] font-extrabold text-[#141C24] shadow-2xs">
+              {discountPct}% OFF
             </span>
           ) : product.badge ? (
-            <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md border border-[#E5E9F0] bg-white/95 px-2 py-0.5 text-[10px] font-semibold text-[#123C70]">
+            <span className="pointer-events-none absolute left-2 top-2 rounded border border-[#E2E8F0] bg-white/95 px-2 py-0.5 text-[10px] font-bold text-[#00529B]">
               {product.badge}
             </span>
           ) : null}
 
-          <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">
+          <div className="absolute right-2 top-2 flex items-center gap-1.5">
             {variant === "catalog" && (
               <button
                 type="button"
@@ -140,10 +131,10 @@ export function ProductCard({
                     ? `Remove ${product.name} from compare`
                     : `Compare ${product.name}`
                 }
-                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition focus-visible:outline-2 focus-visible:outline-[#123C70] ${
+                className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition focus-visible:outline-2 focus-visible:outline-[#00529B] ${
                   isComparing
-                    ? "border-[#123C70] bg-[#123C70] text-white opacity-100"
-                    : "border-[#E5E9F0] bg-white/95 text-[#687386] opacity-0 hover:text-[#202B3C] group-hover:opacity-100 focus-visible:opacity-100"
+                    ? "border-[#00529B] bg-[#00529B] text-white opacity-100"
+                    : "border-[#E2E8F0] bg-white/95 text-[#5A6573] opacity-0 hover:text-[#141C24] group-hover:opacity-100 focus-visible:opacity-100"
                 }`}
               >
                 {isComparing ? "Comparing" : "Compare"}
@@ -155,27 +146,24 @@ export function ProductCard({
             type="button"
             onClick={() => onQuickView(product)}
             tabIndex={-1}
-            className="absolute bottom-2.5 left-1/2 -translate-x-1/2 translate-y-1 rounded-full border border-[#E5E9F0] bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#123C70] opacity-0 shadow-xs backdrop-blur-xs transition duration-200 hover:bg-[#123C70] hover:text-white group-hover:translate-y-0 group-hover:opacity-100"
+            className="absolute bottom-2 left-1/2 -translate-x-1/2 translate-y-1 rounded-full border border-[#E2E8F0] bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#00529B] opacity-0 shadow-xs backdrop-blur-xs transition duration-200 hover:bg-[#00529B] hover:text-white group-hover:translate-y-0 group-hover:opacity-100"
           >
             Quick view
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex flex-1 flex-col pt-3.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-[#687386]">
-            <span
-              className={`truncate rounded-md px-2 py-0.5 text-[10px] font-semibold ${categoryTint.pill}`}
-            >
-              {product.brand ? `${product.brand} · ` : ""}
+        {/* Details Body */}
+        <div className="flex flex-1 flex-col pt-3">
+          <div className="flex items-center justify-between gap-2 text-xs text-[#5A6573]">
+            <span className="truncate rounded bg-[#EEF4FB] px-2.5 py-0.5 text-[11px] font-bold text-[#0F4683]">
               {product.category}
             </span>
             {product.rating !== undefined && (
-              <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#202B3C]">
-                <StarIcon className="h-3 w-3 text-[#F5B82E]" />
+              <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#141C24]">
+                <StarIcon className="h-3.5 w-3.5 text-[#FFC220]" />
                 {product.rating.toFixed(1)}
                 {product.reviewCount ? (
-                  <span className="font-normal text-[#687386]">
+                  <span className="font-normal text-[#5A6573]">
                     ({product.reviewCount})
                   </span>
                 ) : null}
@@ -185,42 +173,47 @@ export function ProductCard({
 
           <h3
             id={headingId}
-            className="mt-1.5 min-h-[2.5rem] text-sm font-bold leading-snug text-[#202B3C] sm:mt-2 sm:min-h-[2.75rem] sm:text-[15px]"
+            className="mt-2 min-h-[3rem] text-base font-bold leading-snug text-[#141C24] sm:mt-2.5 sm:min-h-[3.3rem] sm:text-[18px]"
           >
             <button
               type="button"
               onClick={() => onQuickView(product)}
-              className="line-clamp-2 text-left transition hover:text-[#123C70]"
+              className="line-clamp-2 text-left transition hover:text-[#0F4683]"
             >
               {product.name}
             </button>
           </h3>
 
           {featureLine ? (
-            <p className="mt-0.5 hidden line-clamp-1 text-[11px] text-[#687386] sm:block">
+            <p className="mt-1 hidden line-clamp-1 text-xs text-[#475569] sm:block sm:text-sm">
               {featureLine}
             </p>
           ) : emiMonthly > 0 ? (
-            <p className="mt-0.5 hidden text-[11px] font-medium text-[#123C70]/80 sm:block">
+            <p className="mt-1 hidden text-xs font-semibold text-[#0F4683] sm:block sm:text-sm">
               EMI from Rs. {emiMonthly.toLocaleString("en-IN")}/mo
             </p>
           ) : null}
 
-          <div className="mt-auto border-t border-[#F5F7FA] pt-2.5 sm:pt-3">
+          <div className="mt-auto border-t border-[#F1F5F9] pt-3 sm:pt-3.5">
             <div className="flex items-end justify-between gap-2">
               <div className="min-w-0">
-                    <div className="flex flex-wrap items-baseline gap-1 sm:gap-1.5">
-                  <span className="text-sm font-bold tracking-tight text-[#202B3C] sm:text-base">
+                <div className="flex flex-wrap items-baseline gap-1.5">
+                  <span className="text-lg font-extrabold tracking-tight text-[#141C24] sm:text-[22px]">
                     {formatPrice(product.price)}
                   </span>
-                  {product.originalPrice && (
-                    <span className="text-xs text-[#687386] line-through">
+                </div>
+                {product.originalPrice && discountPct > 0 && (
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs sm:text-sm">
+                    <span className="text-[#64748B] line-through">
                       {formatPrice(product.originalPrice)}
                     </span>
-                  )}
-                </div>
+                    <span className="font-bold text-[#16865B]">
+                      {discountPct}% off
+                    </span>
+                  </p>
+                )}
                 {taxInfo.taxEnabled && taxInfo.taxRate > 0 && (
-                  <p className="mt-0.5 text-[10px] font-medium text-[#687386]">
+                  <p className="mt-0.5 text-[11px] font-medium text-[#5A6573]">
                     {taxInfo.priceIncludesTax
                       ? `Incl. ${taxInfo.taxRate}% ${taxInfo.taxName}`
                       : `+${taxInfo.taxRate}% ${taxInfo.taxName}`}
@@ -229,9 +222,9 @@ export function ProductCard({
 
                 {typeof product.stock === "number" && (
                   <p
-                    className={`mt-1 text-[11px] font-medium ${
+                    className={`mt-1 text-xs font-semibold ${
                       outOfStock
-                        ? "text-rose-600"
+                        ? "text-[#5A6573]"
                         : product.stock <= 5
                           ? "text-amber-700"
                           : "text-[#16865B]"
@@ -253,11 +246,11 @@ export function ProductCard({
                       type="button"
                       onClick={() => decrease(product.id)}
                       aria-label={`Decrease ${product.name} quantity in cart`}
-                      className="flex h-8 w-7 items-center justify-center rounded-md border border-[#E5E9F0] bg-white text-xs font-bold text-[#202B3C] transition hover:border-[#123C70]"
+                      className="flex h-8 w-7 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-xs font-bold text-[#141C24] transition hover:border-[#0F4683]"
                     >
                       -
                     </button>
-                    <span className="min-w-[1rem] text-center text-xs font-bold text-[#202B3C]">
+                    <span className="min-w-[1rem] text-center text-xs font-bold text-[#141C24]">
                       {inCart}
                     </span>
                   </>
@@ -270,8 +263,8 @@ export function ProductCard({
                   aria-label={addAriaLabel}
                   className={
                     outOfStock || atMaxInCart
-                      ? "shrink-0 cursor-not-allowed rounded-lg bg-[#F5F7FA] px-2.5 py-1.5 text-[11px] font-semibold text-[#687386]"
-                      : "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[#123C70] px-3 text-xs font-semibold text-white transition hover:bg-[#0E315C] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123C70]"
+                      ? "shrink-0 cursor-not-allowed rounded-full bg-[#F1F5F9] px-3 py-1.5 text-xs font-semibold text-[#64748B]"
+                      : "inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[#0F4683] px-4 text-xs font-semibold text-white transition hover:bg-[#0B3566] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F4683] sm:text-sm"
                   }
                 >
                   {outOfStock ? (

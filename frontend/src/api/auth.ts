@@ -18,6 +18,13 @@ interface RawUser {
   role?: string;
 }
 
+export interface RegisterApiResult {
+  requiresVerification: boolean;
+  email: string;
+  message: string;
+  user?: User;
+}
+
 function normalizeUser(raw: RawUser | undefined, fallbackEmail?: string, fallbackName?: string): User {
   return {
     id: String(raw?.id ?? fallbackEmail ?? "user"),
@@ -63,7 +70,7 @@ export async function registerApi(input: {
   name: string;
   email: string;
   password: string;
-}): Promise<User> {
+}): Promise<RegisterApiResult> {
   const cleanEmail = input.email.trim().toLowerCase();
   const cleanName = input.name.trim();
 
@@ -76,18 +83,58 @@ export async function registerApi(input: {
     }),
   });
 
-  if (res.access_token && res.refresh_token) {
+  const rawUser = res?.user ?? res?.data;
+  const user = rawUser ? normalizeUser(rawUser, cleanEmail, cleanName) : undefined;
+
+  if (res?.access_token && res?.refresh_token) {
     setTokens(res.access_token, res.refresh_token);
     try {
-      return await getProfileApi();
+      const profile = await getProfileApi();
+      return {
+        requiresVerification: false,
+        email: cleanEmail,
+        message: res.message ?? "Registration successful.",
+        user: profile,
+      };
     } catch {
-      const rawUser = res.user ?? res.data;
-      return normalizeUser(rawUser, cleanEmail, cleanName);
+      return {
+        requiresVerification: false,
+        email: cleanEmail,
+        message: res.message ?? "Registration successful.",
+        user: user ?? normalizeUser(undefined, cleanEmail, cleanName),
+      };
     }
   }
 
-  // If /auth/register only creates the account, immediately sign in to obtain tokens.
-  return loginApi({ email: cleanEmail, password: input.password });
+  return {
+    requiresVerification: true,
+    email: cleanEmail,
+    message:
+      res?.message ??
+      "Registration successful. Please verify your email using the OTP sent to your inbox.",
+    user,
+  };
+}
+
+export async function verifyEmailApi(input: { email: string; otp: string }): Promise<string> {
+  const res = await apiFetch<{ message?: string }>("/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({
+      email: input.email.trim().toLowerCase(),
+      otp: input.otp.trim(),
+    }),
+  });
+  return res?.message ?? "Email verified successfully. Please log in.";
+}
+
+export async function resendOtpApi(email: string): Promise<string> {
+  const res = await apiFetch<{ message?: string }>("/auth/resend-otp", {
+    method: "POST",
+    body: JSON.stringify({
+      email: email.trim().toLowerCase(),
+    }),
+  });
+  return res?.message ?? "A new OTP has been sent to your email.";
 }
 
 export async function logoutApi(): Promise<void> {

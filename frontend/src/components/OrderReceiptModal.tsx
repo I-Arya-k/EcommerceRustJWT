@@ -42,11 +42,19 @@ function escapeHtml(value: string): string {
 function buildReceiptViewModel(order: PurchaseOrder) {
   const schedule = getOrderFulfillmentSchedule(order);
   const billNo = order.orderNumber?.trim() || order.id;
-  const customerDisplay = order.userName
-    ? order.userEmail && order.userEmail !== order.userId && order.userEmail !== order.userName
-      ? `${order.userName} (${order.userEmail})`
-      : order.userName
-    : (order.userEmail && order.userEmail !== order.userId ? order.userEmail : "") || "Walk-in Customer";
+  const resolvedName =
+    order.userName?.trim() || order.invoiceContactSnapshot?.fullName?.trim() || "";
+  const resolvedEmail =
+    (order.userEmail && order.userEmail !== order.userId ? order.userEmail.trim() : "") ||
+    order.invoiceContactSnapshot?.email?.trim() ||
+    "";
+  const resolvedPhone =
+    order.contactPhone?.trim() || order.invoiceContactSnapshot?.phone?.trim() || "";
+  const customerDisplay = resolvedName
+    ? resolvedEmail && resolvedEmail !== resolvedName
+      ? `${resolvedName} (${resolvedEmail})`
+      : resolvedName
+    : resolvedEmail || "Walk-in Customer";
   const addressText = order.deliveryLocation
     ? `${order.deliveryLocation.label} (${order.deliveryLocation.distanceKm} km)`
     : order.shippingAddress || "";
@@ -56,6 +64,7 @@ function buildReceiptViewModel(order: PurchaseOrder) {
     billNo,
     billDate: formatReceiptDateTime(order.createdAt),
     customerDisplay,
+    resolvedPhone,
     addressText,
     paymentMethod: order.paymentMethod ?? "Cash on Delivery",
     stageLabel: schedule.currentStageLabel,
@@ -129,7 +138,7 @@ function buildReceiptHtmlDocument(order: PurchaseOrder): string {
     <div>Bill Date : ${escapeHtml(vm.billDate)}</div>
     <div>Bill No   : ${escapeHtml(vm.billNo)}</div>
     <div>Customer  : ${escapeHtml(vm.customerDisplay)}</div>
-    ${order.contactPhone ? `<div>Phone     : ${escapeHtml(order.contactPhone)}</div>` : ""}
+    ${vm.resolvedPhone ? `<div>Phone     : ${escapeHtml(vm.resolvedPhone)}</div>` : ""}
     <div>Payment   : ${escapeHtml(vm.paymentMethod)}</div>
     ${vm.addressText ? `<div>Address   : ${escapeHtml(vm.addressText)}</div>` : ""}
     ${order.deliveryNote ? `<div>Note      : ${escapeHtml(order.deliveryNote)}</div>` : ""}
@@ -255,7 +264,7 @@ export function OrderReceiptModal({
               <span className="sr-only">Order </span>Bill No&nbsp;&nbsp; : {vm.billNo}
             </h2>
             <p className="break-words">Customer&nbsp; : {vm.customerDisplay}</p>
-            {order.contactPhone && <p>Phone&nbsp;&nbsp;&nbsp;&nbsp; : {order.contactPhone}</p>}
+            {vm.resolvedPhone && <p>Phone&nbsp;&nbsp;&nbsp;&nbsp; : {vm.resolvedPhone}</p>}
             <p>Payment&nbsp;&nbsp; : {vm.paymentMethod}</p>
             {vm.addressText && <p className="break-words">Address&nbsp;&nbsp; : {vm.addressText}</p>}
             {order.deliveryNote && <p className="break-words">Note&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; : {order.deliveryNote}</p>}

@@ -118,6 +118,8 @@ const INFO_TOPICS: Record<string, InfoTopic> = {
 
 export function Footer({ onSelectCategory }: FooterProps) {
   const [activeTopicKey, setActiveTopicKey] = useState<string | null>(null);
+  const [newsletterEmail, setNewsletterEmail] = useState("");
+  const [newsletterDone, setNewsletterDone] = useState(false);
 
   useEffect(() => {
     if (!activeTopicKey) return;
@@ -140,16 +142,58 @@ export function Footer({ onSelectCategory }: FooterProps) {
   const activeTopic = activeTopicKey ? INFO_TOPICS[activeTopicKey] : null;
 
   return (
-    <footer id="footer" className="border-t border-[#E5E9F0] bg-[#123C70] pb-20 text-slate-200 md:pb-0">
+    <footer id="footer" className="border-t border-[#E2E8F0] bg-[#0B2239] pb-20 text-slate-200 md:pb-0">
+      {/* Newsletter Bar */}
+      <div className="border-b border-white/10 bg-[#0F4683]">
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 py-6 sm:flex-row sm:items-center sm:px-6">
+          <div>
+            <h3 className="text-base font-bold text-white">Good things, straight to your inbox</h3>
+            <p className="mt-0.5 text-xs text-slate-200">
+              Subscribe for new electronics launches, seasonal offers, and EMI updates across Nepal.
+            </p>
+          </div>
+          {newsletterDone ? (
+            <p className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200">
+              Subscribed! We&apos;ll send UrbanMarket updates to {newsletterEmail}.
+            </p>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newsletterEmail.trim()) return;
+                setNewsletterDone(true);
+              }}
+              className="flex w-full max-w-sm gap-2"
+            >
+              <input
+                type="email"
+                required
+                aria-label="Newsletter email"
+                value={newsletterEmail}
+                onChange={(e) => setNewsletterEmail(e.target.value)}
+                placeholder="Enter your email address"
+                className="min-w-0 flex-1 rounded-full border border-white/20 bg-white px-4 py-2 text-xs text-[#141C24] placeholder:text-[#64748B] focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="shrink-0 rounded-full bg-[#F5B82E] px-5 py-2 text-xs font-bold text-[#141C24] transition hover:bg-[#eab027]"
+              >
+                Subscribe
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+
       {/* 4 Organized Footer Columns */}
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-14">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
         <div className="grid gap-7 sm:grid-cols-2 sm:gap-10 lg:grid-cols-[1.35fr_1fr_1fr_1.15fr]">
           {/* Column 1: URBANMARKET */}
           <div>
             <button
               type="button"
               onClick={scrollToPageTop}
-              className="inline-block cursor-pointer text-left text-xl font-extrabold tracking-tight text-white"
+              className="inline-block cursor-pointer text-left text-xl font-black tracking-tight text-white"
             >
               Urban<span className="font-bold text-[#F5B82E]">Market</span>
             </button>

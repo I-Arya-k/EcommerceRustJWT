@@ -2,28 +2,28 @@
 
 @theme {
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --color-brand-blue: #123c70;
-  --color-brand-blue-dark: #0e315c;
+  --color-brand-blue: #0f4683;
+  --color-brand-blue-dark: #0b3566;
   --color-brand-yellow: #f5b82e;
   --color-brand-green: #16865b;
-  --color-surface-light: #f5f7fa;
-  --color-ink-dark: #202b3c;
-  --color-ink-muted: #687386;
-  --color-line-border: #e5e9f0;
+  --color-surface-light: #f6f8fb;
+  --color-ink-dark: #141c24;
+  --color-ink-muted: #5a6573;
+  --color-line-border: #e2e8f0;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
-    color: #202b3c;
+    color: #141c24;
     background-color: #ffffff;
     -webkit-font-smoothing: antialiased;
   }
 
   body {
     background-color: #ffffff;
-    color: #202b3c;
+    color: #141c24;
   }
 
   button:not(:disabled),

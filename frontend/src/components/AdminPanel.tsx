@@ -275,18 +275,28 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
         ...(parsedTaxPct !== undefined
           ? {
               tax_enabled: prodTaxEnabled,
-              tax_rate_id: prodTaxRateId || (isEdit ? "" : undefined),
+              tax_rate_id: prodTaxRateId || (isEdit ? null : undefined),
               tax_type: prodTaxType.trim() || "VAT",
               tax_percentage: parsedTaxPct,
               price_includes_tax: prodPriceIncludesTax,
             }
           : prodTaxEnabled === false
-            ? { tax_enabled: false }
+            ? isEdit
+              ? {
+                  tax_enabled: false,
+                  tax_rate_id: null,
+                  tax_type: null,
+                  tax_percentage: null,
+                  price_includes_tax: null,
+                }
+              : { tax_enabled: false }
             : isEdit
               ? {
                   tax_enabled: true,
-                  tax_rate_id: "",
-                  tax_type: "",
+                  tax_rate_id: null,
+                  tax_type: null,
+                  tax_percentage: null,
+                  price_includes_tax: null,
                 }
               : {}),
       };
@@ -1627,14 +1637,31 @@ export function AdminPanel({ initialTab = "products", onBackToStore, onNotify }:
               <div className="rounded-xl border border-[#e3e9f0] bg-[#f8fafd] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[#12233a]">Tax Configuration (optional)</p>
-                  <label className="flex items-center gap-1.5 text-xs font-semibold text-[#33465f]">
-                    <input
-                      type="checkbox"
-                      checked={prodTaxEnabled}
-                      onChange={(e) => setProdTaxEnabled(e.target.checked)}
-                    />
-                    Tax enabled
-                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {editingId !== null && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProdTaxEnabled(true);
+                          setProdTaxRateId("");
+                          setProdTaxType("");
+                          setProdTaxPct("");
+                          setProdPriceIncludesTax(false);
+                        }}
+                        className="text-[11px] font-semibold text-[#0072bc] hover:underline"
+                      >
+                        Clear custom tax
+                      </button>
+                    )}
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-[#33465f]">
+                      <input
+                        type="checkbox"
+                        checked={prodTaxEnabled}
+                        onChange={(e) => setProdTaxEnabled(e.target.checked)}
+                      />
+                      Tax enabled
+                    </label>
+                  </div>
                 </div>
                 {prodTaxEnabled && (
                   <div className="grid gap-3 sm:grid-cols-2">

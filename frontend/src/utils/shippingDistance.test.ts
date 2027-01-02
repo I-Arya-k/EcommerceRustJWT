@@ -68,6 +68,15 @@ describe("shippingDistance", () => {
 
     const built = buildDeliveryLocation(match!.area.lat, match!.area.lng, match!.area.name);
     expect(built.distanceKm).toBeGreaterThan(100);
-    expect(built.label).toContain("Baidam");
+    expect(built.label).toContain("Lakeside");
+    const gandaki = NEPAL_REGIONS.find((r) => r.name === "Gandaki Province");
+    const pokharaAreas = gandaki?.cities.find((c) => c.name === "Pokhara")?.areas.map((a) => a.name);
+    expect(pokharaAreas).toEqual([
+      "Lakeside",
+      "Mahendrapul",
+      "Chipledhunga",
+      "New Road",
+      "Birauta",
+    ]);
   });
 });

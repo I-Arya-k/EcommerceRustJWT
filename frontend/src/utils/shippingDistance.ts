@@ -100,9 +100,11 @@ export const NEPAL_REGIONS: NepalRegionOption[] = [
         id: "pokhara",
         name: "Pokhara",
         areas: [
-          { id: "pokhara-lakeside", name: "Lakeside (Baidam)", lat: 28.2096, lng: 83.9597 },
-          { id: "pokhara-prithvi", name: "Prithvi Chowk", lat: 28.2096, lng: 83.9856 },
+          { id: "pokhara-lakeside", name: "Lakeside", lat: 28.2096, lng: 83.9597 },
           { id: "pokhara-mahendrapul", name: "Mahendrapul", lat: 28.221, lng: 83.989 },
+          { id: "pokhara-chipledhunga", name: "Chipledhunga", lat: 28.2215, lng: 83.9855 },
+          { id: "pokhara-new-road", name: "New Road", lat: 28.2116, lng: 83.9859 },
+          { id: "pokhara-birauta", name: "Birauta", lat: 28.1943, lng: 83.972 },
         ],
       },
       {

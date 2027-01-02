@@ -54,9 +54,9 @@ export interface AdminProductInput {
   imageFile?: File | null;
   tax_enabled?: boolean;
   tax_rate_id?: string | null;
-  tax_type?: string;
-  tax_percentage?: number;
-  price_includes_tax?: boolean;
+  tax_type?: string | null;
+  tax_percentage?: number | null;
+  price_includes_tax?: boolean | null;
 }
 
 const svgFallback = (label: string, bg = "#F4F7FB"): string =>
@@ -221,17 +221,33 @@ function buildAdminFormData(input: Partial<AdminProductInput>, isUpdate = false)
   }
   if (input.is_active !== undefined) fd.append("is_active", String(input.is_active));
   if (input.tax_enabled !== undefined) fd.append("tax_enabled", String(input.tax_enabled));
-  if (input.tax_rate_id !== undefined && input.tax_rate_id !== null && (isUpdate || input.tax_rate_id.trim())) {
-    fd.append("tax_rate_id", input.tax_rate_id.trim());
+  if (input.tax_rate_id !== undefined) {
+    if (input.tax_rate_id === null) {
+      if (isUpdate) fd.append("tax_rate_id", "");
+    } else if (isUpdate || input.tax_rate_id.trim()) {
+      fd.append("tax_rate_id", input.tax_rate_id.trim());
+    }
   }
-  if (input.tax_type !== undefined && (isUpdate || input.tax_type.trim())) {
-    fd.append("tax_type", input.tax_type.trim());
+  if (input.tax_type !== undefined) {
+    if (input.tax_type === null) {
+      if (isUpdate) fd.append("tax_type", "");
+    } else if (isUpdate || input.tax_type.trim()) {
+      fd.append("tax_type", input.tax_type.trim());
+    }
   }
   if (input.tax_percentage !== undefined) {
-    fd.append("tax_percentage", String(input.tax_percentage));
+    if (input.tax_percentage === null) {
+      if (isUpdate) fd.append("tax_percentage", "");
+    } else {
+      fd.append("tax_percentage", String(input.tax_percentage));
+    }
   }
   if (input.price_includes_tax !== undefined) {
-    fd.append("price_includes_tax", String(input.price_includes_tax));
+    if (input.price_includes_tax === null) {
+      if (isUpdate) fd.append("price_includes_tax", "");
+    } else {
+      fd.append("price_includes_tax", String(input.price_includes_tax));
+    }
   }
   if (input.imageFile) fd.append("image", input.imageFile);
   return fd;
@@ -258,7 +274,7 @@ export async function createAdminProduct(input: AdminProductInput): Promise<Prod
           image_url: input.image_url?.trim() || undefined,
           ...(input.tax_enabled !== undefined ? { tax_enabled: input.tax_enabled } : {}),
           ...(input.tax_rate_id !== undefined ? { tax_rate_id: input.tax_rate_id } : {}),
-          ...(input.tax_type !== undefined && input.tax_type.trim()
+          ...(input.tax_type !== undefined && input.tax_type !== null && input.tax_type.trim()
             ? { tax_type: input.tax_type.trim() }
             : {}),
           ...(input.tax_percentage !== undefined ? { tax_percentage: input.tax_percentage } : {}),
@@ -295,8 +311,22 @@ export async function updateAdminProduct(
           ...(input.is_active !== undefined ? { is_active: input.is_active } : {}),
           ...(input.image_url !== undefined ? { image_url: input.image_url.trim() } : {}),
           ...(input.tax_enabled !== undefined ? { tax_enabled: input.tax_enabled } : {}),
-          ...(input.tax_rate_id !== undefined ? { tax_rate_id: input.tax_rate_id ?? "" } : {}),
-          ...(input.tax_type !== undefined ? { tax_type: input.tax_type.trim() } : {}),
+          ...(input.tax_rate_id !== undefined
+            ? {
+                tax_rate_id:
+                  input.tax_rate_id === null || input.tax_rate_id.trim() === ""
+                    ? null
+                    : input.tax_rate_id.trim(),
+              }
+            : {}),
+          ...(input.tax_type !== undefined
+            ? {
+                tax_type:
+                  input.tax_type === null || input.tax_type.trim() === ""
+                    ? null
+                    : input.tax_type.trim(),
+              }
+            : {}),
           ...(input.tax_percentage !== undefined ? { tax_percentage: input.tax_percentage } : {}),
           ...(input.price_includes_tax !== undefined
             ? { price_includes_tax: input.price_includes_tax }

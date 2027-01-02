@@ -159,6 +159,11 @@ export interface PurchaseOrder {
   notes?: string;
   deliveryLocation?: DeliveryLocation;
   contactPhone?: string;
+  invoiceContactSnapshot?: {
+    fullName?: string;
+    email?: string;
+    phone?: string;
+  };
   deliveryNote?: string;
   paymentMethod?: PaymentMethod;
   userId?: string;

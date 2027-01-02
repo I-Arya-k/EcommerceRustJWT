@@ -94,9 +94,13 @@ describe("App", () => {
       modalOpen: false,
       modalMode: "signin",
       modalReason: null,
+      resetToken: null,
+      pendingVerificationEmail: null,
+      otpCooldownEndsAt: null,
+      verificationNotice: null,
       pendingAction: null,
     });
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.mocked(api.fetchProducts).mockResolvedValue(PRODUCTS);
     vi.mocked(api.fetchCategories).mockResolvedValue([]);
     vi.mocked(taxApi.fetchPublicTaxSettingsApi).mockResolvedValue({
@@ -425,16 +429,26 @@ describe("App", () => {
     expect(within(cart).getByText(/your cart is empty/i)).toBeInTheDocument();
   });
 
-  it("requires sign in or sign up to buy, preserves guest cart items, and allows checkout", async () => {
-    vi.mocked(authApi.registerApi).mockImplementationOnce(async () => {
-      setTokens("jordan-acc", "jordan-ref");
-      return {
-        id: "usr-99",
-        name: "Jordan Vale",
-        email: "jordan@example.com",
-        role: "customer",
-      };
+  it("requires sign in or sign up with OTP verification to buy, preserves guest cart items, and allows checkout", async () => {
+    const jordanUser = {
+      id: "usr-99",
+      name: "Jordan Vale",
+      email: "jordan@gmail.com",
+      role: "customer",
+    };
+    vi.mocked(authApi.registerApi).mockResolvedValueOnce({
+      requiresVerification: true,
+      email: "jordan@gmail.com",
+      message: "Registration successful. Please verify your email using the OTP sent to your inbox.",
     });
+    vi.mocked(authApi.verifyEmailApi).mockResolvedValueOnce(
+      "Email verified successfully. Please log in.",
+    );
+    vi.mocked(authApi.loginApi).mockImplementationOnce(async () => {
+      setTokens("jordan-acc", "jordan-ref");
+      return jordanUser;
+    });
+    vi.mocked(authApi.getProfileApi).mockResolvedValueOnce(jordanUser);
 
     const user = userEvent.setup();
     renderApp();
@@ -447,25 +461,40 @@ describe("App", () => {
     const cart = screen.getByRole("complementary", { name: /shopping cart/i });
     await user.click(within(cart).getByRole("button", { name: /sign in to buy/i }));
 
-    // Auth modal opens; sign up as a new user
+    // Auth modal opens; sign up as a new user -> switches to Verify Your Email modal without auto-login
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/complete your purchase/i)).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("tab", { name: /sign up/i }));
     await user.type(within(dialog).getByLabelText(/full name/i), "Jordan Vale");
-    await user.type(within(dialog).getByLabelText(/email address/i), "jordan@example.com");
+    await user.type(within(dialog).getByLabelText(/email address/i), "jordan@gmail.com");
     await user.type(within(dialog).getByLabelText(/^password$/i), "secret123");
     await user.type(within(dialog).getByLabelText(/confirm password/i), "secret123");
     await user.click(within(dialog).getByRole("button", { name: /create account & continue/i }));
 
     expect(authApi.registerApi).toHaveBeenCalledWith({
       name: "Jordan Vale",
-      email: "jordan@example.com",
+      email: "jordan@gmail.com",
       password: "secret123",
     });
 
+    expect(within(dialog).getByLabelText(/registered email address/i)).toHaveValue("jordan@gmail.com");
+    expect(within(dialog).getByRole("button", { name: /resend otp \(60s\)/i })).toBeDisabled();
+    await user.type(within(dialog).getByLabelText(/6-digit otp code/i), "123456");
+    await user.click(within(dialog).getByRole("button", { name: /^verify email$/i }));
+
+    expect(authApi.verifyEmailApi).toHaveBeenCalledWith({
+      email: "jordan@gmail.com",
+      otp: "123456",
+    });
+    expect(await within(dialog).findByText(/email verified successfully/i)).toBeInTheDocument();
+
+    // Sign in after verification
+    await user.type(within(dialog).getByLabelText(/^password$/i), "secret123");
+    await user.click(within(dialog).getByRole("button", { name: /sign in & continue/i }));
+
     // Guest cart item is preserved; require saving delivery address & phone before buying
-    const unlockedCart = screen.getByRole("complementary", { name: /shopping cart/i });
+    const unlockedCart = await screen.findByRole("complementary", { name: /shopping cart/i });
     expect(within(unlockedCart).getByText("Wireless Headphones")).toBeInTheDocument();
     await user.click(within(unlockedCart).getByRole("button", { name: /proceed to pay/i }));
     expect(
@@ -808,7 +837,7 @@ describe("App", () => {
     await user.type(within(cart).getByLabelText(/phone number/i), "9841000001");
     await user.selectOptions(within(cart).getByLabelText(/^region$/i), "Gandaki Province");
     await user.selectOptions(within(cart).getByLabelText(/^city$/i), "Pokhara");
-    await user.selectOptions(within(cart).getByLabelText(/^area$/i), "Lakeside (Baidam)");
+    await user.selectOptions(within(cart).getByLabelText(/^area$/i), "Lakeside");
     expect(within(cart).getByText(/delivery to lakeside/i)).toBeInTheDocument();
     await user.type(within(cart).getByLabelText(/^address$/i), "Lakeside Road 4");
     await user.click(within(cart).getByRole("button", { name: /^save$/i }));
@@ -1184,5 +1213,70 @@ describe("App", () => {
 
     expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
     expect(window.location.hash).toBe("");
+  });
+
+  it("renders the dedicated /reset-password page from email deep link and redirects to Sign In", async () => {
+    window.history.replaceState(null, "", "/reset-password?token=DEEP_LINK_TOKEN");
+    vi.mocked(authApi.resetPasswordApi).mockResolvedValueOnce(
+      "Password has been reset successfully. Please log in with your new password.",
+    );
+
+    const user = userEvent.setup();
+    renderApp();
+
+    const newPwd = await screen.findByLabelText(/^new password$/i);
+    expect(screen.queryByText(/DEEP_LINK_TOKEN/)).not.toBeInTheDocument();
+
+    await user.type(newPwd, "MyNewPassword123");
+    await user.type(screen.getByLabelText(/^confirm password$/i), "MyNewPassword123");
+    await user.click(screen.getByRole("button", { name: /^reset password$/i }));
+
+    expect(authApi.resetPasswordApi).toHaveBeenCalledWith({
+      token: "DEEP_LINK_TOKEN",
+      new_password: "MyNewPassword123",
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /password has been reset successfully/i,
+    );
+
+    await user.click(screen.getByRole("button", { name: /go to login/i }));
+    expect(window.location.pathname).toBe("/");
+    expect(await screen.findByRole("dialog", { name: /welcome back/i })).toBeInTheDocument();
+  });
+
+  it("handles 403 unverified login by redirecting to Verify Email with prefilled email and OTP resend", async () => {
+    vi.mocked(authApi.loginApi).mockRejectedValueOnce(
+      new Error("Please verify your email before logging in."),
+    );
+    vi.mocked(authApi.resendOtpApi).mockResolvedValueOnce(
+      "A new OTP has been sent to your email.",
+    );
+    vi.mocked(authApi.verifyEmailApi).mockResolvedValueOnce(
+      "Email verified successfully. Please log in.",
+    );
+
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findAllByRole("article");
+
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    const authDialog = screen.getByRole("dialog");
+
+    await user.type(within(authDialog).getByLabelText(/email address/i), "unverified@gmail.com");
+    await user.type(within(authDialog).getByLabelText(/^password$/i), "ValidPass123");
+    await user.click(within(authDialog).getByRole("button", { name: /sign in & continue/i }));
+
+    expect(
+      await within(authDialog).findByText(/please verify your email before logging in/i),
+    ).toBeInTheDocument();
+
+    await user.click(within(authDialog).getByRole("button", { name: /verify email \/ resend otp/i }));
+    expect(within(authDialog).getByLabelText(/registered email address/i)).toHaveValue(
+      "unverified@gmail.com",
+    );
+
+    await user.click(within(authDialog).getByRole("button", { name: /^resend otp$/i }));
+    expect(authApi.resendOtpApi).toHaveBeenCalledWith("unverified@gmail.com");
+    expect(within(authDialog).getByRole("button", { name: /resend otp \(60s\)/i })).toBeDisabled();
   });
 });

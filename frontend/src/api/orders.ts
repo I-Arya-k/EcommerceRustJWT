@@ -41,6 +41,8 @@ interface RawOrder {
   id: number | string;
   order_number?: string;
   user_id?: string;
+  customer_name?: string | null;
+  customer_email?: string | null;
   user_name?: string | null;
   user_email?: string | null;
   userEmail?: string | null;
@@ -252,16 +254,40 @@ export function normalizeOrder(raw: RawOrder): PurchaseOrder {
 
   const addrSnapshot = parseJsonRecord(raw.shipping_address_snapshot);
   const invSnapshot = parseJsonRecord(raw.invoice_contact_snapshot);
+  const pickStr = (obj: Record<string, unknown> | null, keys: string[]): string | undefined => {
+    if (!obj) return undefined;
+    for (const k of keys) {
+      const val = obj[k];
+      if (typeof val === "string" && val.trim()) return val.trim();
+    }
+    return undefined;
+  };
   const snapName =
-    (typeof invSnapshot?.full_name === "string" && invSnapshot.full_name.trim()) ||
-    (typeof addrSnapshot?.full_name === "string" && addrSnapshot.full_name.trim()) ||
+    pickStr(invSnapshot, ["full_name", "name"]) ||
+    pickStr(addrSnapshot, ["full_name", "name"]);
+  const snapAddrPhone = pickStr(addrSnapshot, ["phone_number", "phone"]);
+  const snapInvPhone = pickStr(invSnapshot, ["phone_number", "phone"]);
+  const snapPhone = snapAddrPhone || snapInvPhone;
+  const snapEmail = pickStr(invSnapshot, ["email"]);
+  const snapshotAddressFormatted = addrSnapshot
+    ? pickStr(addrSnapshot, ["formatted_address", "shipping_address"]) ||
+      [
+        pickStr(addrSnapshot, ["full_name"]),
+        pickStr(addrSnapshot, ["building_house_floor_street", "building"]),
+        pickStr(addrSnapshot, ["address_line", "address", "street"]),
+        pickStr(addrSnapshot, ["colony_suburb_locality_landmark", "landmark"]),
+        pickStr(addrSnapshot, ["area_name", "area"]),
+        pickStr(addrSnapshot, ["city_name", "city"]),
+        pickStr(addrSnapshot, ["region_name", "region"]),
+      ]
+        .filter(Boolean)
+        .join(", ") || undefined
+    : undefined;
+  const resolvedShippingAddress =
+    snapshotAddressFormatted ||
+    raw.shipping_address?.trim() ||
+    raw.shippingAddress?.trim() ||
     undefined;
-  const snapPhone =
-    (typeof invSnapshot?.phone_number === "string" && invSnapshot.phone_number.trim()) ||
-    (typeof addrSnapshot?.phone_number === "string" && addrSnapshot.phone_number.trim()) ||
-    undefined;
-  const snapEmail =
-    (typeof invSnapshot?.email === "string" && invSnapshot.email.trim()) || undefined;
 
   return {
     id: String(raw.id),
@@ -280,17 +306,32 @@ export function normalizeOrder(raw: RawOrder): PurchaseOrder {
     ...(shippedAt ? { shippedAt } : {}),
     status,
     rejectionReason: cancelledNote,
-    shippingAddress: raw.shipping_address ?? raw.shippingAddress ?? undefined,
+    shippingAddress: resolvedShippingAddress,
     ...(snapPhone ? { contactPhone: snapPhone } : {}),
+    ...(invSnapshot && (snapName || snapEmail || snapInvPhone)
+      ? {
+          invoiceContactSnapshot: {
+            ...(snapName ? { fullName: snapName } : {}),
+            ...(snapEmail ? { email: snapEmail } : {}),
+            ...(snapInvPhone ? { phone: snapInvPhone } : {}),
+          },
+        }
+      : {}),
     notes: raw.notes ?? undefined,
     ...(normalizedPaymentMethod ? { paymentMethod: normalizedPaymentMethod } : {}),
     userId: raw.user_id ?? raw.user?.id,
-    userName: raw.user_name ?? raw.user?.name ?? snapName ?? undefined,
+    userName:
+      raw.customer_name?.trim() ||
+      raw.user_name?.trim() ||
+      raw.user?.name?.trim() ||
+      snapName ||
+      undefined,
     userEmail:
-      raw.user_email ??
-      raw.userEmail ??
-      raw.user?.email ??
-      snapEmail ??
+      raw.customer_email?.trim() ||
+      raw.user_email?.trim() ||
+      raw.userEmail?.trim() ||
+      raw.user?.email?.trim() ||
+      snapEmail ||
       "",
     statusHistory,
   };

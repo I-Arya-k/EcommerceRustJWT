@@ -23,11 +23,11 @@ describe("authStore", () => {
     vi.clearAllMocks();
   });
 
-  it("registers a new user via registerApi and updates currentUser", async () => {
+  it("registers a new user requiring email OTP verification without auto-logging in", async () => {
     vi.mocked(authApi.registerApi).mockResolvedValueOnce({
-      id: "42",
-      name: "Maya Lin",
+      requiresVerification: true,
       email: "maya@example.com",
+      message: "Registration successful. Please verify your email using the OTP sent to your inbox.",
     });
 
     const res = await useAuthStore.getState().signUp({
@@ -42,21 +42,56 @@ describe("authStore", () => {
       password: "secret99",
     });
     expect(res.ok).toBe(true);
-    expect(useAuthStore.getState().currentUser).toMatchObject({
-      name: "Maya Lin",
-      email: "maya@example.com",
-    });
+    expect(res.requiresVerification).toBe(true);
+    expect(useAuthStore.getState().currentUser).toBeNull();
+    expect(useAuthStore.getState().modalMode).toBe("verify");
+    expect(useAuthStore.getState().pendingVerificationEmail).toBe("maya@example.com");
+    expect(useAuthStore.getState().otpCooldownEndsAt).toBeGreaterThan(Date.now());
   });
 
-  it("validates fields before calling registerApi", async () => {
-    const res = await useAuthStore.getState().signUp({
+  it("surfaces exact backend HTTP 400 validation errors during registration", async () => {
+    const shortName = await useAuthStore.getState().signUp({
       name: "A",
-      email: "invalid-email",
-      password: "123",
+      email: "bad@mailinator.com",
+      password: "   ",
     });
-
-    expect(res.ok).toBe(false);
+    expect(shortName.ok).toBe(false);
     expect(authApi.registerApi).not.toHaveBeenCalled();
+
+    vi.mocked(authApi.registerApi).mockRejectedValueOnce(
+      new Error("Disposable email addresses are not allowed"),
+    );
+    const disposable = await useAuthStore.getState().signUp({
+      name: "Maya Lin",
+      email: "maya@mailinator.com",
+      password: "ValidPassword123",
+    });
+    expect(disposable.ok).toBe(false);
+    expect(disposable.error).toBe("Disposable email addresses are not allowed");
+  });
+
+  it("verifies OTP, redirects to login, and handles 403 unverified login", async () => {
+    vi.mocked(authApi.verifyEmailApi).mockResolvedValueOnce(
+      "Email verified successfully. Please log in.",
+    );
+    const verified = await useAuthStore.getState().verifyEmail({
+      email: "maya@gmail.com",
+      otp: "123456",
+    });
+    expect(verified.ok).toBe(true);
+    expect(useAuthStore.getState().modalMode).toBe("signin");
+    expect(useAuthStore.getState().verificationNotice).toMatch(/verified/i);
+
+    vi.mocked(authApi.loginApi).mockRejectedValueOnce(
+      new Error("Please verify your email before logging in."),
+    );
+    const unverified = await useAuthStore.getState().signIn({
+      email: "maya@gmail.com",
+      password: "Password123",
+    });
+    expect(unverified.ok).toBe(false);
+    expect(unverified.requiresVerification).toBe(true);
+    expect(useAuthStore.getState().pendingVerificationEmail).toBe("maya@gmail.com");
   });
 
   it("signs in via loginApi and surfaces backend errors", async () => {

@@ -364,9 +364,9 @@ export function AdminOrdersTab({ onNotify }: AdminOrdersTabProps) {
                     </span>
                     <span className="max-w-full truncate text-xs font-semibold text-[#12233a]">
                       {order.userName
-                        ? `${order.userName}${order.contactPhone ? ` (${order.contactPhone})` : ""}`
+                        ? `${order.userName}${order.userEmail && order.userEmail !== order.userId ? ` · ${order.userEmail}` : ""}${order.contactPhone ? ` (${order.contactPhone})` : ""}`
                         : order.userEmail && order.userEmail !== order.userId
-                          ? order.userEmail
+                          ? `${order.userEmail}${order.contactPhone ? ` (${order.contactPhone})` : ""}`
                           : order.userId
                             ? `Customer #${String(order.userId).slice(0, 8)}`
                             : "Customer"}

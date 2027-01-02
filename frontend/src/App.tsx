@@ -15,6 +15,7 @@ import { OrderHistoryModal } from "./components/OrderHistoryModal";
 import { OrderReceiptModal } from "./components/OrderReceiptModal";
 import { ProductCard } from "./components/ProductCard";
 import { QuickViewModal } from "./components/QuickViewModal";
+import { ResetPasswordPage } from "./components/ResetPasswordPage";
 import { SearchFilters } from "./components/SearchFilters";
 import { EmptyState, ErrorState, LoadingState } from "./components/States";
 import { Showcase } from "./components/Showcase";
@@ -23,6 +24,12 @@ import { useAuthStore } from "./store/authStore";
 import { getMaxCartQuantity, selectCount, useCartStore } from "./store/cartStore";
 import { useRecentStore } from "./store/recentStore";
 import type { Product, PurchaseOrder, SortOption } from "./types";
+
+function isResetPasswordUrl(): boolean {
+  if (typeof window === "undefined") return false;
+  const path = window.location.pathname.replace(/\/+$/, "");
+  return path === "/reset-password" || window.location.hash.startsWith("#reset-password");
+}
 
 export default function App() {
   const [query, setQuery] = useState("");
@@ -39,6 +46,7 @@ export default function App() {
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [completedReceiptOrder, setCompletedReceiptOrder] = useState<PurchaseOrder | null>(null);
   const [adminOpen, setAdminOpen] = useState(() => window.location.hash === "#admin");
+  const [resetPasswordView, setResetPasswordView] = useState(() => isResetPasswordUrl());
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>("products");
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -72,30 +80,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onHashChange = () => {
+    const syncLocation = () => {
       setAdminOpen(window.location.hash === "#admin");
+      setResetPasswordView(isResetPasswordUrl());
     };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
+    window.addEventListener("hashchange", syncLocation);
+    window.addEventListener("popstate", syncLocation);
+    return () => {
+      window.removeEventListener("hashchange", syncLocation);
+      window.removeEventListener("popstate", syncLocation);
+    };
   }, []);
 
   useEffect(() => {
     void hydrateSession();
   }, [hydrateSession]);
 
-  // Support password reset deep links: /reset-password?token=...
-  useEffect(() => {
-    const sp = new URLSearchParams(window.location.search);
-    const resetTok = sp.get("token")?.trim();
-    if (
-      resetTok &&
-      (window.location.pathname.includes("reset-password") ||
-        window.location.hash.includes("reset-password"))
-    ) {
-      openAuthModal({
-        mode: "reset",
-        resetToken: resetTok,
-      });
+  const leaveResetPasswordRoute = useCallback((nextModalMode?: "signin" | "forgot") => {
+    if (typeof window !== "undefined") {
+      window.history.pushState(null, "", "/");
+    }
+    setResetPasswordView(false);
+    if (nextModalMode) {
+      openAuthModal({ mode: nextModalMode });
     }
   }, [openAuthModal]);
 
@@ -294,6 +301,16 @@ export default function App() {
 
   const isAdminWorkspace = adminOpen && currentUser?.role === "admin";
 
+  if (resetPasswordView) {
+    return (
+      <ResetPasswordPage
+        onGoToLogin={() => leaveResetPasswordRoute("signin")}
+        onRequestNewLink={() => leaveResetPasswordRoute("forgot")}
+        onBackToStore={() => leaveResetPasswordRoute()}
+      />
+    );
+  }
+
   return (
     <div id="top" className="flex min-h-screen flex-col overflow-x-clip bg-white text-[#111827]">
       {!isAdminWorkspace && (
@@ -332,39 +349,27 @@ export default function App() {
             onOpenCart={handleCartClick}
           />
 
-          <main id="catalog" className="mx-auto w-full max-w-7xl flex-1 space-y-7 bg-white px-3.5 pb-6 pt-3 sm:space-y-11 sm:px-6 sm:pb-10 sm:pt-4">
-            {/* B. Shopping Benefits Strip (flat on white with hairline dividers, matching CG Digital) */}
+          <main id="catalog" className="mx-auto w-full max-w-7xl flex-1 space-y-8 bg-white px-3.5 pb-6 pt-3 sm:space-y-11 sm:px-6 sm:pb-10 sm:pt-4">
+            {/* B. Compact Inline Store Trust Strip (CG Digital flat centered row) */}
             <ul
               aria-label="Store benefits"
-              className="grid grid-cols-2 gap-x-4 gap-y-2.5 border-b border-[#E5E9F0] pb-4 pt-1 sm:gap-y-3 sm:pb-5 lg:grid-cols-4 lg:divide-x lg:divide-[#E5E9F0]"
+              className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 border-b border-[#E2E8F0]/80 pb-3.5 pt-0.5 text-sm text-[#334155] sm:gap-x-10 sm:text-[15px]"
             >
-              <li className="flex items-center gap-2.5 px-1 sm:px-3 lg:justify-center">
-                <CheckIcon className="h-4 w-4 shrink-0 text-[#123C70]" />
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-[#202B3C]">Genuine Products</p>
-                  <p className="hidden truncate text-[11px] text-[#687386] sm:block">Quality-verified electronics &amp; gear</p>
-                </div>
+              <li className="flex items-center gap-2">
+                <CheckIcon className="h-4 w-4 shrink-0 text-[#0F4683]" />
+                <span className="font-semibold text-[#141C24]">Genuine products</span>
               </li>
-              <li className="flex items-center gap-2.5 px-1 sm:px-3 lg:justify-center">
-                <LockIcon className="h-4 w-4 shrink-0 text-[#123C70]" />
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-[#202B3C]">Secure Payments</p>
-                  <p className="hidden truncate text-[11px] text-[#687386] sm:block">Cash on Delivery (COD)</p>
-                </div>
+              <li className="flex items-center gap-2">
+                <ShieldIcon className="h-4 w-4 shrink-0 text-[#0F4683]" />
+                <span className="font-semibold text-[#141C24]">Warranty support</span>
               </li>
-              <li className="flex items-center gap-2.5 px-1 sm:px-3 lg:justify-center">
-                <ShieldIcon className="h-4 w-4 shrink-0 text-[#123C70]" />
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-[#202B3C]">Customer Support</p>
-                  <p className="hidden truncate text-[11px] text-[#687386] sm:block">Dedicated assistance from Kathmandu</p>
-                </div>
+              <li className="flex items-center gap-2">
+                <LockIcon className="h-4 w-4 shrink-0 text-[#0F4683]" />
+                <span className="font-semibold text-[#141C24]">Secure checkout</span>
               </li>
-              <li className="flex items-center gap-2.5 px-1 sm:px-3 lg:justify-center">
-                <MapPinIcon className="h-4 w-4 shrink-0 text-[#123C70]" />
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-[#202B3C]">Nepal Delivery</p>
-                  <p className="hidden truncate text-[11px] text-[#687386] sm:block">Live distance rates from our hub</p>
-                </div>
+              <li className="flex items-center gap-2">
+                <MapPinIcon className="h-4 w-4 shrink-0 text-[#0F4683]" />
+                <span className="font-semibold text-[#141C24]">Here to help</span>
               </li>
             </ul>
 

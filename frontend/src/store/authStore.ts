@@ -5,7 +5,9 @@ import {
   loginApi,
   logoutApi,
   registerApi,
+  resendOtpApi,
   resetPasswordApi,
+  verifyEmailApi,
 } from "../api/auth";
 import { ApiError, registerSessionExpiredHandler } from "../api/client";
 import { clearTokens, getAccessToken, getRefreshToken } from "../api/tokens";
@@ -13,13 +15,15 @@ import type { User } from "../types";
 import { useCartStore } from "./cartStore";
 import { useOrderStore } from "./orderStore";
 
-export type AuthMode = "signin" | "signup" | "forgot" | "reset";
+export type AuthMode = "signin" | "signup" | "verify" | "forgot" | "reset";
 
 export type PendingCartAction = { type: "checkout" };
 
 export interface AuthResult {
   ok: boolean;
   error?: string;
+  message?: string;
+  requiresVerification?: boolean;
   user?: User;
 }
 
@@ -30,6 +34,7 @@ export interface PasswordResetResult {
 }
 
 const SESSION_KEY = "urbanmarket_session_v2";
+const OTP_COOLDOWN_MS = 60_000;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -61,19 +66,28 @@ interface AuthState {
   modalMode: AuthMode;
   modalReason: string | null;
   resetToken: string | null;
+  pendingVerificationEmail: string | null;
+  otpCooldownEndsAt: number | null;
+  verificationNotice: string | null;
   pendingAction: PendingCartAction | null;
   openAuthModal: (options?: {
     mode?: AuthMode;
     reason?: string | null;
     resetToken?: string | null;
+    verifyEmail?: string | null;
+    startCooldown?: boolean;
+    verificationNotice?: string | null;
     pendingAction?: PendingCartAction | null;
   }) => void;
   closeAuthModal: () => void;
   setModalMode: (mode: AuthMode) => void;
+  clearVerificationNotice: () => void;
   consumePendingAction: () => PendingCartAction | null;
   hydrateSession: () => Promise<void>;
   signUp: (input: { name: string; email: string; password: string }) => Promise<AuthResult>;
   signIn: (input: { email: string; password: string }) => Promise<AuthResult>;
+  verifyEmail: (input: { email: string; otp: string }) => Promise<PasswordResetResult>;
+  resendOtp: (email: string) => Promise<PasswordResetResult>;
   forgotPassword: (email: string) => Promise<PasswordResetResult>;
   resetPassword: (input: { token: string; newPassword: string }) => Promise<PasswordResetResult>;
   signOut: () => void;
@@ -89,26 +103,41 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   modalMode: "signin",
   modalReason: null,
   resetToken: null,
+  pendingVerificationEmail: null,
+  otpCooldownEndsAt: null,
+  verificationNotice: null,
   pendingAction: null,
 
   openAuthModal: (options) =>
-    set({
+    set((prev) => ({
       modalOpen: true,
       modalMode: options?.mode ?? "signin",
       modalReason: options?.reason ?? null,
       ...(options?.resetToken !== undefined ? { resetToken: options.resetToken } : {}),
+      ...(options?.verifyEmail !== undefined
+        ? { pendingVerificationEmail: options.verifyEmail }
+        : {}),
+      ...(options?.startCooldown
+        ? { otpCooldownEndsAt: Date.now() + OTP_COOLDOWN_MS }
+        : options?.verifyEmail !== undefined
+          ? { otpCooldownEndsAt: null }
+          : {}),
+      verificationNotice: options?.verificationNotice ?? prev.verificationNotice,
       pendingAction: options?.pendingAction ?? null,
-    }),
+    })),
 
   closeAuthModal: () =>
     set({
       modalOpen: false,
       modalReason: null,
       resetToken: null,
+      verificationNotice: null,
       pendingAction: null,
     }),
 
   setModalMode: (mode) => set({ modalMode: mode }),
+
+  clearVerificationNotice: () => set({ verificationNotice: null }),
 
   consumePendingAction: () => {
     const action = get().pendingAction;
@@ -158,30 +187,34 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (cleanName.length < 2) {
       return { ok: false, error: "Please enter your full name (at least 2 characters)." };
     }
-    if (!EMAIL_RE.test(cleanEmail)) {
-      return { ok: false, error: "Please enter a valid email address." };
-    }
-    if (!password.trim()) {
-      return { ok: false, error: "Password cannot be empty or spaces only." };
-    }
-    if (password.length < 8) {
-      return { ok: false, error: "Password must be at least 8 characters long." };
-    }
-    if (password.length > 128) {
-      return { ok: false, error: "Password must be at most 128 characters long." };
-    }
 
     try {
-      const user = await registerApi({ name: cleanName, email: cleanEmail, password });
-      writeJson(SESSION_KEY, user);
-      await useCartStore.getState().syncForUser(user.email);
-      void useOrderStore.getState().syncForUser(user.email);
+      const res = await registerApi({ name: cleanName, email: cleanEmail, password });
+      if (!res.requiresVerification && res.user) {
+        writeJson(SESSION_KEY, res.user);
+        await useCartStore.getState().syncForUser(res.user.email);
+        void useOrderStore.getState().syncForUser(res.user.email);
+        set({
+          currentUser: res.user,
+          modalOpen: false,
+          modalReason: null,
+          pendingVerificationEmail: null,
+          otpCooldownEndsAt: null,
+        });
+        return { ok: true, user: res.user, message: res.message };
+      }
+
       set({
-        currentUser: user,
-        modalOpen: false,
-        modalReason: null,
+        modalMode: "verify",
+        pendingVerificationEmail: res.email || cleanEmail,
+        otpCooldownEndsAt: Date.now() + OTP_COOLDOWN_MS,
+        verificationNotice: res.message,
       });
-      return { ok: true, user };
+      return {
+        ok: true,
+        requiresVerification: true,
+        message: res.message,
+      };
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unable to create account.";
       return { ok: false, error: message };
@@ -206,10 +239,64 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         currentUser: user,
         modalOpen: false,
         modalReason: null,
+        pendingVerificationEmail: null,
+        otpCooldownEndsAt: null,
+        verificationNotice: null,
       });
       return { ok: true, user };
     } catch (err) {
       const message = err instanceof Error ? err.message : "Invalid email or password.";
+      const isUnverified =
+        (err instanceof ApiError && err.status === 403) ||
+        /verify your email/i.test(message);
+      if (isUnverified) {
+        set({ pendingVerificationEmail: cleanEmail });
+      }
+      return {
+        ok: false,
+        error: message,
+        requiresVerification: isUnverified,
+      };
+    }
+  },
+
+  verifyEmail: async ({ email, otp }) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanOtp = otp.trim();
+    if (!cleanEmail) {
+      return { ok: false, error: "Registered email address is required." };
+    }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return { ok: false, error: "Please enter a valid 6-digit OTP code." };
+    }
+    try {
+      const message = await verifyEmailApi({ email: cleanEmail, otp: cleanOtp });
+      set({
+        modalMode: "signin",
+        pendingVerificationEmail: null,
+        otpCooldownEndsAt: null,
+        verificationNotice: message,
+      });
+      return { ok: true, message };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to verify email.";
+      return { ok: false, error: message };
+    }
+  },
+
+  resendOtp: async (email) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { ok: false, error: "Registered email address is required." };
+    }
+    try {
+      const message = await resendOtpApi(cleanEmail);
+      set({
+        otpCooldownEndsAt: Date.now() + OTP_COOLDOWN_MS,
+      });
+      return { ok: true, message };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to resend OTP.";
       return { ok: false, error: message };
     }
   },
@@ -264,6 +351,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       currentUser: null,
       modalOpen: false,
       modalReason: null,
+      pendingVerificationEmail: null,
+      otpCooldownEndsAt: null,
+      verificationNotice: null,
       pendingAction: null,
     });
   },
